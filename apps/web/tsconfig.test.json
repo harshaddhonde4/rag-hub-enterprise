@@ -1,0 +1,27 @@
+{
+  "compilerOptions": {
+    "target": "ES2020",
+    "lib": ["ES2020", "DOM"],
+    "module": "CommonJS",
+    "moduleResolution": "Node10",
+    "rootDir": ".",
+    "outDir": "dist-test",
+    "jsx": "react-jsx",
+    "strict": true,
+    "esModuleInterop": true,
+    "skipLibCheck": true
+  },
+  "include": [
+    "src/vite-env.d.ts",
+    "src/types/**/*.ts",
+    "src/lib/**/*.ts",
+    "src/sandbox-store.ts",
+    "src/components/**/*.tsx",
+    "src/features/audit/**/*.tsx",
+    "src/features/documents/**/*.tsx",
+    "src/features/observability/**/*.tsx",
+    "src/features/departments/**/*.tsx",
+    "test/**/*.ts",
+    "test/**/*.tsx"
+  ]
+}

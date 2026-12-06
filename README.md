@@ -72,13 +72,13 @@ Every enterprise employee belongs to verified department scopes (`Operations`, `
 
 | Capability / Resource | Member (`member`) | Department Admin (`department_admin`) | Compliance Auditor (`auditor`) | Company Admin (`tenant_admin`) | Platform Admin (`platform_admin`) |
 | :--- | :---: | :---: | :---: | :---: | :---: |
-| **Knowledge Chat & Hybrid Search** | Own Dept Only | Own Dept Only | Read-Only Audit | All Depts | Full System |
+| **Knowledge Chat & Hybrid Search** | Own Dept Only | Own Dept Only | Denied (Read-Only) | All Depts | Full System |
 | **Document Ingestion & Indexing** | Query Only | Ingest in Own Dept | Denied | All Depts | System Level |
-| **Document Deletion** | Authored Only | Own Dept Docs | Denied | All Tenant Docs | System Level |
+| **Document Deletion** | Denied | Own Dept Docs | Denied | All Tenant Docs | System Level |
 | **Cross-Dept Access** | 403 Forbidden | 403 Forbidden | Assigned Depts | Full Access | Cross-Tenant |
-| **Team Roster & Access Scopes** | Hidden | Hidden | Read-Only | Full CRUD | System Roster |
+| **Team Roster & Access Scopes** | Hidden | Hidden | Hidden | Full CRUD | System Roster |
 | **Access Request Approvals** | Denied | Denied | Denied | Approve / Reject | Superuser |
-| **SOC 2 Audit Trail Export** | Denied | Denied | Full Access | Full Access | Cross-Tenant |
+| **SOC 2 Audit Trail & Verification** | Denied | Denied | Full Read & Verify | Full Access | Cross-Tenant |
 | **Platform Sales Inquiries** | Denied | Denied | Denied | Denied | Full CRUD |
 
 ---
@@ -129,22 +129,55 @@ Services initialized:
 │   │   ├── sql/                     # PostgreSQL Migrations & pgvector RLS Schemas
 │   │   │   ├── 001_init.sql         # Base tables, pgvector extension, RLS policies
 │   │   │   ├── 006_contact_inquiries.sql # Enterprise sales inquiry triage
-│   │   │   └── 007_department_users_seed.sql # Multi-department user seeding
-│   │   └── src/
-│   │       ├── index.ts             # REST API, JWT auth, document ingestion, Groq RAG
-│   │       └── seed-rich-demo.ts    # Rich enterprise demo documents & vector chunks
-│   └── web/                         # React 18 + Vite + Vanilla CSS Web Application
-│       └── src/
-│           ├── main.tsx             # Private Multi-Tenant Workspace & Team RBAC Console
-│           ├── public-pages.tsx     # Public Enterprise Portal (Platform, Trust, Docs, Pricing)
-│           ├── styles.css           # Core Enterprise Design System & Tokens
-│           ├── public.css           # Public Portal Aesthetics & Responsive Layouts
-│           └── extra.css            # Dark/Light Mode Tokens, Badges, RLS Probe Styles
-├── docker/                          # Dockerfiles & Nginx Reverse Proxy Configs
-├── docs/                            # Deep Technical & Compliance Architecture Documentation
-│   └── ENTERPRISE_PLATFORM_DOCUMENTATION.md # Full 500+ line technical architecture & audit report
+│   │   │   ├── 007_department_users_seed.sql # Multi-department user seeding
+│   │   │   ├── 008_developer_and_system.sql # API keys & webhooks with RLS
+│   │   │   └── 009_sdlc_rls_and_audit_hardening.sql # raghub_app role, FORCE RLS, hash-chained audit
+│   │   ├── src/
+│   │   │   ├── app.ts               # Express app factory, security headers, CORS, OpenAPI, Prometheus /metrics
+│   │   │   ├── auth.ts              # Live DB JWT validation, API key lookup, RBAC guards
+│   │   │   ├── config.ts            # Environment validation (fail-fast production JWT guard)
+│   │   │   ├── db.ts                # Pool, raghub_app RLS transactions, audit hash-chain & Merkle root
+│   │   │   ├── index.ts             # Server startup & graceful SIGTERM/SIGINT shutdown
+│   │   │   ├── ingestion.ts         # Magic-byte validated file parsing, chunking, embeddings, LLM gateway
+│   │   │   ├── migrate.ts           # Tracked SQL migration runner (schema_migrations)
+│   │   │   ├── security.ts          # RBAC matrix, bounded rate limiter, SSRF guard, HMAC webhook signing
+│   │   │   ├── routes/              # Modular domain routers (auth, admin, audit, departments, developer, documents, platform, rag, system)
+│   │   │   └── services/            # Shared document access & async webhook dispatchers
+│   │   └── test/                    # Unit tests & live PostgreSQL FORCE RLS integration suite
+│   └── web/                         # React 18 + Vite Web Application
+│       ├── src/
+│       │   ├── App.tsx              # Authenticated workspace & public portal coordinator
+│       │   ├── main.tsx             # React entrypoint with ErrorBoundary
+│       │   ├── public-pages.tsx     # Public Enterprise Portal (Platform, Trust, Docs, Pricing, Contact)
+│       │   ├── sandbox-store.ts     # Explicit opt-in offline demo simulation engine
+│       │   ├── components/ui/       # Accessible ModalShell, ConfirmDialog, MarkdownBlocks
+│       │   ├── features/            # Modular feature views (auth, chat, documents, departments, approvals, audit, analytics, developers, observability, platform)
+│       │   ├── lib/                 # Typed API client, CSV/Markdown exporters, RBAC guards
+│       │   └── types/               # Shared domain TypeScript interfaces
+│       └── test/                    # Frontend export, RBAC, sandbox isolation, & SSR render tests
+├── .github/workflows/ci.yml         # Lint, build, unit tests, live pgvector RLS CI, & Docker builds
+├── docker/                          # Hardened non-root API Dockerfile & Nginx reverse-proxy/CSP config
+├── docs/
+│   ├── adr/                         # Architecture Decision Records
+│   └── ENTERPRISE_PLATFORM_DOCUMENTATION.md # Full technical architecture & security specification
+├── SECURITY.md                      # Threat controls & vulnerability disclosure policy
+├── CONTRIBUTING.md                  # SDLC development & verification workflow
+├── CHANGELOG.md                     # Release history
 ├── docker-compose.yml               # Multi-container orchestration
 └── README.md                        # Platform overview & deployment manual
+```
+
+---
+
+## 🧪 SDLC Quality & Verification Gates
+
+```bash
+npm run lint              # ESLint static analysis across API + Web
+npm run build             # TypeScript + Vite production builds
+npm test                  # API + Web unit & component tests
+npm run db:migrate        # Apply tracked SQL migrations (schema_migrations)
+npm run db:seed           # Seed demo tenant & department accounts
+npm run test:integration  # Live PostgreSQL FORCE RLS, audit chain, RBAC, & webhook tests
 ```
 
 ---

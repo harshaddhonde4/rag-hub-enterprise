@@ -1,0 +1,463 @@
+import { after, before, describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { Pool } from 'pg';
+import { createApp } from '../../src/app.js';
+import { pool } from '../../src/db.js';
+import { signWebhookPayload } from '../../src/security.js';
+
+const OWNER_DB_URL = process.env.DATABASE_URL || 'postgresql://raghub:raghub@localhost:5432/raghub';
+const APP_DB_URL = process.env.APP_DATABASE_URL || 'postgresql://raghub_app:raghub-app-password@localhost:5432/raghub';
+
+const ACME_TENANT_ID = '00000000-0000-0000-0000-000000000001';
+const OPS_DEPT_ID = '00000000-0000-0000-0000-000000000011';
+const LEGAL_DEPT_ID = '00000000-0000-0000-0000-000000000012';
+const FINANCE_DEPT_ID = '00000000-0000-0000-0000-000000000013';
+
+describe('PostgreSQL Kernel RLS, HTTP Auth/RBAC, & Audit Chain Integration', () => {
+  let server: http.Server;
+  let baseUrl: string;
+  let ownerPool: Pool;
+  let appRolePool: Pool;
+
+  before(async () => {
+    ownerPool = new Pool({ connectionString: OWNER_DB_URL });
+    appRolePool = new Pool({ connectionString: APP_DB_URL });
+    const app = createApp();
+    await new Promise<void>(resolve => {
+      server = app.listen(0, '127.0.0.1', () => resolve());
+    });
+    const addr = server.address() as AddressInfo;
+    baseUrl = `http://127.0.0.1:${addr.port}/api`;
+  });
+
+  after(async () => {
+    await new Promise<void>(resolve => server.close(() => resolve()));
+    await ownerPool.end();
+    await appRolePool.end();
+    await pool.end();
+  });
+
+  async function login(email: string, password = 'demo-password', tenantSlug = 'acme') {
+    const res = await fetch(`${baseUrl}/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email, password, tenantSlug })
+    });
+    const data = await res.json();
+    return { status: res.status, data };
+  }
+
+  it('should enforce PostgreSQL FORCE ROW LEVEL SECURITY for non-superuser raghub_app role', async () => {
+    const client = await appRolePool.connect();
+    try {
+      const roleInfo = await client.query<{ current_user: string; usesuper: boolean }>(
+        'SELECT current_user, usesuper FROM pg_user WHERE usename = current_user'
+      );
+      assert.equal(roleInfo.rows[0].current_user, 'raghub_app');
+      assert.equal(roleInfo.rows[0].usesuper, false);
+
+      // Without app.tenant_id set, FORCE RLS returns 0 rows even with an unfiltered SELECT
+      const unscopedDocs = await client.query<{ count: string }>('SELECT count(*)::text AS count FROM documents');
+      assert.equal(Number(unscopedDocs.rows[0].count), 0);
+
+      // With a foreign tenant_id, Acme rows remain invisible and inserts for Acme fail WITH CHECK
+      await client.query('BEGIN');
+      await client.query("SELECT set_config('app.tenant_id', $1, true)", ['ffffffff-ffff-ffff-ffff-ffffffffffff']);
+      const foreignDocs = await client.query<{ count: string }>('SELECT count(*)::text AS count FROM documents');
+      assert.equal(Number(foreignDocs.rows[0].count), 0);
+
+      await assert.rejects(
+        () =>
+          client.query(
+            `INSERT INTO documents (tenant_id, department_id, title, content_hash, mime_type, byte_size)
+             VALUES ($1, $2, 'rls-bypass-attempt.txt', $3, 'text/plain', 12)`,
+            [ACME_TENANT_ID, OPS_DEPT_ID, crypto.randomBytes(16).toString('hex')]
+          ),
+        /row-level security policy/
+      );
+      await client.query('ROLLBACK');
+    } finally {
+      client.release();
+    }
+  });
+
+  it('should enforce append-only audit_events immutability at PostgreSQL trigger level', async () => {
+    // Ensure at least one audit event exists via login
+    const adminLogin = await login('admin@acme.demo');
+    assert.equal(adminLogin.status, 200);
+
+    await assert.rejects(
+      () => ownerPool.query("UPDATE audit_events SET action = 'tampered' WHERE tenant_id = $1", [ACME_TENANT_ID]),
+      /append-only/
+    );
+    await assert.rejects(
+      () => ownerPool.query('DELETE FROM audit_events WHERE tenant_id = $1', [ACME_TENANT_ID]),
+      /append-only/
+    );
+
+    const verifyRes = await fetch(`${baseUrl}/audit/verify`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${adminLogin.data.token}` }
+    });
+    assert.equal(verifyRes.status, 200);
+    const verifyBody = await verifyRes.json();
+    assert.equal(verifyBody.verified, true);
+    assert.equal(verifyBody.integrityStatus, 'UNCOMPROMISED');
+    assert.ok(verifyBody.eventsValidated >= 1);
+  });
+
+  it('should enforce department isolation, RBAC least privilege, and document lifecycle over HTTP', async () => {
+    const opsLogin = await login('ops@acme.demo');
+    const legalLogin = await login('legal@acme.demo');
+    const auditorLogin = await login('auditor@acme.demo');
+    assert.equal(opsLogin.status, 200);
+    assert.equal(legalLogin.status, 200);
+    assert.equal(auditorLogin.status, 200);
+
+    // Ops member cannot read Finance documents or query Finance RAG or submit Finance feedback
+    const crossDeptDocs = await fetch(`${baseUrl}/documents?department=${FINANCE_DEPT_ID}`, {
+      headers: { Authorization: `Bearer ${opsLogin.data.token}` }
+    });
+    assert.equal(crossDeptDocs.status, 403);
+
+    const crossDeptRag = await fetch(`${baseUrl}/rag/query`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${opsLogin.data.token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ question: 'What is the meal per diem limit?', departmentId: FINANCE_DEPT_ID })
+    });
+    assert.equal(crossDeptRag.status, 403);
+
+    const crossDeptFeedback = await fetch(`${baseUrl}/rag/feedback`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${opsLogin.data.token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ question: 'test', rating: 'positive', departmentId: FINANCE_DEPT_ID })
+    });
+    assert.equal(crossDeptFeedback.status, 403);
+
+    // Member cannot upload documents (least privilege)
+    const memberForm = new FormData();
+    memberForm.append('departmentId', OPS_DEPT_ID);
+    memberForm.append('file', new Blob(['Ops policy content for member check'], { type: 'text/plain' }), 'member-deny.txt');
+    const memberUpload = await fetch(`${baseUrl}/documents/upload`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${opsLogin.data.token}` },
+      body: memberForm
+    });
+    assert.equal(memberUpload.status, 403);
+
+    // Auditor is strictly read-only: blocked from RAG queries & uploads, allowed on audit/verify & telemetry
+    const auditorRag = await fetch(`${baseUrl}/rag/query`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${auditorLogin.data.token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ question: 'Contract policy', departmentId: LEGAL_DEPT_ID })
+    });
+    assert.equal(auditorRag.status, 403);
+
+    const telemetryRes = await fetch(`${baseUrl}/system/health-telemetry`, {
+      headers: { Authorization: `Bearer ${auditorLogin.data.token}` }
+    });
+    assert.equal(telemetryRes.status, 200);
+    const telemetry = await telemetryRes.json();
+    assert.equal(telemetry.subsystems.securityKernel.boundaryVerified, true);
+    assert.equal(telemetry.subsystems.database.activeDbRole, 'raghub_app');
+
+    // Legal Department Admin uploads, queries, summarizes, inspects, and deletes a document
+    const uniqueMarker = `SDLC-${crypto.randomUUID()}`;
+    const legalForm = new FormData();
+    legalForm.append('departmentId', LEGAL_DEPT_ID);
+    legalForm.append('classification', 'confidential');
+    legalForm.append(
+      'file',
+      new Blob([`# Legal Retention Policy ${uniqueMarker}\nAll audit records are retained for 7 years.`], {
+        type: 'text/markdown'
+      }),
+      `retention-${uniqueMarker}.md`
+    );
+
+    const uploadRes = await fetch(`${baseUrl}/documents/upload`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${legalLogin.data.token}` },
+      body: legalForm
+    });
+    assert.equal(uploadRes.status, 201);
+    const uploaded = await uploadRes.json();
+    assert.ok(uploaded.id);
+
+    const queryRes = await fetch(`${baseUrl}/rag/query`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${legalLogin.data.token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ question: `What is the retention rule for ${uniqueMarker}?`, departmentId: LEGAL_DEPT_ID })
+    });
+    assert.equal(queryRes.status, 200);
+    const ragBody = await queryRes.json();
+    assert.ok(ragBody.citations.some((c: { documentId: string }) => c.documentId === uploaded.id));
+
+    const summaryRes = await fetch(`${baseUrl}/documents/${uploaded.id}/summarize-custom`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${legalLogin.data.token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ style: 'checklist' })
+    });
+    assert.equal(summaryRes.status, 200);
+
+    const deleteRes = await fetch(`${baseUrl}/documents/${uploaded.id}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${legalLogin.data.token}` }
+    });
+    assert.equal(deleteRes.status, 200);
+  });
+
+  it('should execute real PostgreSQL RLS simulator probe, API key scoping, and HMAC webhook delivery', async () => {
+    const adminLogin = await login('admin@acme.demo');
+    const opsLogin = await login('ops@acme.demo');
+    assert.equal(adminLogin.status, 200);
+    assert.equal(opsLogin.status, 200);
+
+    // Real RLS boundary probe
+    const probeRes = await fetch(`${baseUrl}/simulator/probe`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${opsLogin.data.token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ targetDepartmentId: FINANCE_DEPT_ID })
+    });
+    assert.equal(probeRes.status, 200);
+    const probe = await probeRes.json();
+    assert.equal(probe.status, 'verified');
+    assert.equal(probe.rlsEnforced, true);
+    assert.equal(probe.crossTenantRowsLeaked, 0);
+    assert.equal(probe.dbRole, 'raghub_app');
+
+    // Scoped API Key creation, scope check, and revocation
+    const keyRes = await fetch(`${baseUrl}/developer/keys`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${adminLogin.data.token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'Integration Query Only Key', scopes: ['rag:query'], expiresInDays: 30 })
+    });
+    assert.equal(keyRes.status, 201);
+    const createdKey = await keyRes.json();
+    assert.ok(createdKey.keySecret.startsWith('rh_live_'));
+
+    const allowedQuery = await fetch(`${baseUrl}/rag/query`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${createdKey.keySecret}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ question: 'Incident SLA', departmentId: OPS_DEPT_ID })
+    });
+    assert.equal(allowedQuery.status, 200);
+
+    const deniedDocs = await fetch(`${baseUrl}/documents`, {
+      headers: { Authorization: `Bearer ${createdKey.keySecret}` }
+    });
+    assert.equal(deniedDocs.status, 403);
+
+    const revokeRes = await fetch(`${baseUrl}/developer/keys/${createdKey.id}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${adminLogin.data.token}` }
+    });
+    assert.equal(revokeRes.status, 200);
+
+    const afterRevoke = await fetch(`${baseUrl}/rag/query`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${createdKey.keySecret}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ question: 'Incident SLA', departmentId: OPS_DEPT_ID })
+    });
+    assert.equal(afterRevoke.status, 401);
+
+    // Real HMAC-signed webhook test dispatch
+    let receivedHeaderSig = '';
+    let receivedBody = '';
+    const webhookListener = http.createServer((req, res) => {
+      receivedHeaderSig = String(req.headers['x-raghub-signature-256'] || '');
+      const chunks: Buffer[] = [];
+      req.on('data', chunk => chunks.push(chunk));
+      req.on('end', () => {
+        receivedBody = Buffer.concat(chunks).toString('utf8');
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ received: true }));
+      });
+    });
+
+    await new Promise<void>(resolve => webhookListener.listen(0, '127.0.0.1', () => resolve()));
+    const listenerPort = (webhookListener.address() as AddressInfo).port;
+
+    try {
+      const whRes = await fetch(`${baseUrl}/developer/webhooks`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${adminLogin.data.token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: 'Test HMAC Receiver',
+          url: `http://localhost:${listenerPort}/hook`,
+          events: ['webhook.ping']
+        })
+      });
+      assert.equal(whRes.status, 201);
+      const createdWh = await whRes.json();
+
+      const pingRes = await fetch(`${baseUrl}/developer/webhooks/${createdWh.id}/test`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${adminLogin.data.token}` }
+      });
+      assert.equal(pingRes.status, 200);
+      const pingBody = await pingRes.json();
+      assert.equal(pingBody.success, true);
+      assert.equal(pingBody.statusCode, 200);
+      assert.match(receivedHeaderSig, /^t=\d+,v1=[0-9a-f]{64}$/);
+      assert.match(receivedBody, /"event":"webhook\.ping"/);
+
+      // Verify exact HMAC using persisted secret in DB
+      const secretRow = await ownerPool.query<{ secret: string }>('SELECT secret FROM webhooks WHERE id = $1', [createdWh.id]);
+      const ts = Number(receivedHeaderSig.split(',')[0].slice(2));
+      assert.equal(receivedHeaderSig, signWebhookPayload(secretRow.rows[0].secret, ts, receivedBody));
+
+      await fetch(`${baseUrl}/developer/webhooks/${createdWh.id}`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${adminLogin.data.token}` }
+      });
+    } finally {
+      await new Promise<void>(resolve => webhookListener.close(() => resolve()));
+    }
+  });
+
+  it('should immediately reject valid unexpired JWTs when a user is suspended or removed, and pass diagnostics/metrics', async () => {
+    const adminLogin = await login('admin@acme.demo');
+    assert.equal(adminLogin.status, 200);
+
+    // Register a temporary employee and approve them
+    const tempEmail = `temp-${crypto.randomUUID().slice(0, 8)}@acme.demo`;
+    const regRes = await fetch(`${baseUrl}/companies/acme/users/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        displayName: 'Temp Lifecycle User',
+        email: tempEmail,
+        password: 'temp-password-123',
+        departmentId: OPS_DEPT_ID
+      })
+    });
+    assert.equal(regRes.status, 201);
+    const { userId } = await regRes.json();
+
+    const approveRes = await fetch(`${baseUrl}/admin/users/${userId}/approve`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${adminLogin.data.token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ role: 'member', departmentIds: [OPS_DEPT_ID] })
+    });
+    assert.equal(approveRes.status, 200);
+
+    const tempLogin = await login(tempEmail, 'temp-password-123');
+    assert.equal(tempLogin.status, 200);
+
+    // Suspend the user via PATCH while keeping the unexpired JWT
+    const suspendRes = await fetch(`${baseUrl}/admin/users/${userId}`, {
+      method: 'PATCH',
+      headers: { Authorization: `Bearer ${adminLogin.data.token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ approvalStatus: 'rejected' })
+    });
+    assert.equal(suspendRes.status, 200);
+
+    const staleJwtCheck = await fetch(`${baseUrl}/documents`, {
+      headers: { Authorization: `Bearer ${tempLogin.data.token}` }
+    });
+    assert.equal(staleJwtCheck.status, 401);
+
+    // Cleanup temp user
+    const delUser = await fetch(`${baseUrl}/admin/users/${userId}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${adminLogin.data.token}` }
+    });
+    assert.equal(delUser.status, 200);
+
+    // Live system diagnostics and Prometheus metrics endpoint
+    const diagRes = await fetch(`${baseUrl}/system/diagnostics/run`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${adminLogin.data.token}` }
+    });
+    assert.equal(diagRes.status, 200);
+    const diagBody = await diagRes.json();
+    assert.ok(['all_passed', 'passed_with_warnings'].includes(diagBody.overallStatus));
+
+    const metricsRes = await fetch(`${baseUrl.replace('/api', '')}/metrics`, {
+      headers: { Authorization: `Bearer ${adminLogin.data.token}` }
+    });
+    assert.equal(metricsRes.status, 200);
+    const metricsText = await metricsRes.text();
+    assert.match(metricsText, /raghub_http_requests_total/);
+  });
+
+  it('should aggregate exact document byte_size across multi-chunk docs and isolate secondary seeded tenant', async () => {
+    const adminLogin = await login('admin@acme.demo');
+    assert.equal(adminLogin.status, 200);
+
+    const baselineRes = await fetch(`${baseUrl}/analytics`, {
+      headers: { Authorization: `Bearer ${adminLogin.data.token}` }
+    });
+    assert.equal(baselineRes.status, 200);
+    const baseline = await baselineRes.json();
+    assert.equal(typeof baseline.metrics.totalBytes, 'number');
+
+    // Upload a document large enough (>2800 chars) to create multiple chunks
+    const multiChunkText = `# Multi-Chunk Compliance Addendum ${crypto.randomUUID()}\n` +
+      'PostgreSQL Row-Level Security isolates every tenant and department boundary across all vector chunks. '.repeat(40);
+    const expectedByteSize = Buffer.byteLength(multiChunkText, 'utf8');
+
+    const form = new FormData();
+    form.append('departmentId', OPS_DEPT_ID);
+    form.append('classification', 'internal');
+    form.append('file', new Blob([multiChunkText], { type: 'text/markdown' }), 'multi-chunk-check.md');
+
+    const uploadRes = await fetch(`${baseUrl}/documents/upload`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${adminLogin.data.token}` },
+      body: form
+    });
+    assert.equal(uploadRes.status, 201);
+    const uploaded = await uploadRes.json();
+    assert.ok(uploaded.chunks >= 2, `Expected multi-chunk doc, got ${uploaded.chunks} chunks`);
+
+    try {
+      const updatedRes = await fetch(`${baseUrl}/analytics`, {
+        headers: { Authorization: `Bearer ${adminLogin.data.token}` }
+      });
+      assert.equal(updatedRes.status, 200);
+      const updated = await updatedRes.json();
+      assert.equal(typeof updated.metrics.totalBytes, 'number');
+      assert.equal(updated.metrics.totalBytes - baseline.metrics.totalBytes, expectedByteSize);
+      assert.equal(updated.metrics.totalDocs - baseline.metrics.totalDocs, 1);
+      assert.equal(updated.metrics.totalChunks - baseline.metrics.totalChunks, uploaded.chunks);
+    } finally {
+      await fetch(`${baseUrl}/documents/${uploaded.id}`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${adminLogin.data.token}` }
+      });
+    }
+
+    // Secondary Aster Research demo tenant logs in cleanly and is completely isolated from Acme documents
+    const acmeDocsRes = await fetch(`${baseUrl}/documents`, {
+      headers: { Authorization: `Bearer ${adminLogin.data.token}` }
+    });
+    assert.equal(acmeDocsRes.status, 200);
+    const acmeDocs = (await acmeDocsRes.json()) as { id: string; tenantId?: string }[];
+    const acmeDocIds = new Set(acmeDocs.map(d => d.id));
+
+    const asterLogin = await login('user@aster.demo', 'demo-password', 'aster-research');
+    assert.equal(asterLogin.status, 200);
+    const asterDocsRes = await fetch(`${baseUrl}/documents`, {
+      headers: { Authorization: `Bearer ${asterLogin.data.token}` }
+    });
+    assert.equal(asterDocsRes.status, 200);
+    const asterDocs = (await asterDocsRes.json()) as { id: string }[];
+    assert.equal(Array.isArray(asterDocs), true);
+    assert.equal(
+      asterDocs.some(d => acmeDocIds.has(d.id)),
+      false,
+      'Aster Research must never see Acme documents'
+    );
+
+    const crossTenantQuery = await fetch(`${baseUrl}/rag/query`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${asterLogin.data.token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ question: 'Incident policy', departmentId: OPS_DEPT_ID })
+    });
+    assert.equal(crossTenantQuery.status, 403);
+  });
+});

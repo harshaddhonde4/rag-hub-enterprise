@@ -2,10 +2,14 @@
   "name": "@rag-hub/api",
   "type": "module",
   "scripts": {
-    "dev": "tsx watch src/index.ts",
+    "dev": "tsc && node --watch dist/index.js",
     "build": "tsc",
+    "test": "tsc -p tsconfig.test.json && NODE_ENV=test node --test dist-test/test/*.test.js",
+    "test:integration": "tsc -p tsconfig.test.json && NODE_ENV=test node --test dist-test/test/integration/*.test.js",
     "start": "node dist/index.js",
-    "db:seed": "tsx src/seed.ts"
+    "db:migrate": "tsc && node dist/migrate.js",
+    "db:seed": "tsc && node dist/seed.js",
+    "db:seed:demo": "tsc && node dist/seed-rich-demo.js"
   },
   "dependencies": {
     "bcrypt": "^6.0.0",

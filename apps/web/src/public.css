@@ -49,6 +49,7 @@
   gap: 12px;
   cursor: pointer;
   user-select: none;
+  flex-shrink: 0;
 }
 
 .brand-logo-gem {
@@ -61,12 +62,14 @@
   align-items: center;
   justify-content: center;
   box-shadow: 0 2px 8px rgba(16, 185, 129, 0.25);
+  flex-shrink: 0;
 }
 
 .brand-title-wrap {
   display: flex;
   align-items: center;
   gap: 8px;
+  line-height: 1;
 }
 
 .brand-title {
@@ -74,6 +77,8 @@
   font-weight: 700;
   color: var(--text-main);
   letter-spacing: -0.02em;
+  line-height: 1;
+  white-space: nowrap;
 }
 
 .brand-badge-pill {
@@ -82,27 +87,37 @@
   background: var(--brand-light);
   color: var(--brand-primary);
   border: 1px solid var(--brand-border);
-  padding: 2px 7px;
+  padding: 3px 8px;
   border-radius: 9999px;
   letter-spacing: 0.06em;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
 }
 
 .public-nav-links {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
 }
 
 .nav-link-btn {
   background: transparent;
   border: none;
   color: var(--text-muted);
-  font-size: 14px;
+  font-size: 13.5px;
   font-weight: 500;
-  padding: 8px 14px;
+  padding: 0 12px;
+  height: 38px;
   border-radius: var(--radius-sm);
   cursor: pointer;
   transition: all 0.15s ease;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
+  box-sizing: border-box;
 }
 
 .nav-link-btn:hover {
@@ -116,30 +131,38 @@
   font-weight: 600;
 }
 
+/* Hide mobile-only drawer actions on desktop navbar */
+.mobile-drawer-actions {
+  display: none;
+}
+
 .public-nav-actions {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
+  flex-shrink: 0;
 }
 
 .guest-nav-actions {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
 }
 
 .theme-toggle-btn {
   background: var(--bg-subtle);
   border: 1px solid var(--bg-border);
   color: var(--text-main);
-  width: 36px;
-  height: 36px;
+  width: 38px;
+  height: 38px;
   border-radius: var(--radius-md);
   display: inline-flex;
   align-items: center;
   justify-content: center;
   cursor: pointer;
   transition: all 0.15s ease;
+  flex-shrink: 0;
+  box-sizing: border-box;
 }
 
 .theme-toggle-btn:hover {
@@ -161,9 +184,12 @@
   font-size: 12.5px;
   color: var(--text-muted);
   background: var(--bg-subtle);
-  padding: 6px 12px;
-  border-radius: 20px;
+  padding: 0 12px;
+  height: 38px;
+  border-radius: var(--radius-md);
   border: 1px solid var(--bg-border);
+  box-sizing: border-box;
+  white-space: nowrap;
 }
 
 .btn-ghost-nav {
@@ -172,10 +198,17 @@
   color: var(--text-main);
   font-size: 13.5px;
   font-weight: 600;
-  padding: 7px 16px;
+  padding: 0 16px;
+  height: 38px;
   border-radius: var(--radius-md);
   cursor: pointer;
   transition: all 0.15s ease;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  white-space: nowrap;
+  line-height: 1;
 }
 
 .btn-ghost-nav:hover {
@@ -189,7 +222,8 @@
   color: #ffffff;
   font-size: 13.5px;
   font-weight: 600;
-  padding: 8px 18px;
+  padding: 0 18px;
+  height: 38px;
   border-radius: var(--radius-md);
   cursor: pointer;
   display: inline-flex;
@@ -198,6 +232,9 @@
   gap: 7px;
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
   transition: all 0.15s ease;
+  box-sizing: border-box;
+  white-space: nowrap;
+  line-height: 1;
 }
 
 .btn-emerald-solid:hover {
@@ -210,14 +247,24 @@
 
 .mobile-toggle-btn {
   display: none;
+  align-items: center;
+  justify-content: center;
   flex-direction: column;
-  justify-content: space-around;
-  width: 32px;
-  height: 32px;
-  background: transparent;
-  border: none;
+  gap: 4px;
+  width: 38px;
+  height: 38px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--bg-border);
+  border-radius: var(--radius-md);
   cursor: pointer;
-  padding: 4px;
+  padding: 8px;
+  box-sizing: border-box;
+  transition: all 0.15s ease;
+}
+
+.mobile-toggle-btn:hover {
+  background: var(--brand-light);
+  border-color: var(--brand-primary);
 }
 
 .hamburger-bar {
@@ -234,13 +281,13 @@
   position: relative;
   padding: 80px 0 60px;
   text-align: center;
-  background: radial-gradient(circle at 50% 10%, rgba(37, 99, 235, 0.08) 0%, transparent 60%), var(--bg-surface);
+  background: radial-gradient(circle at 50% 10%, rgba(16, 185, 129, 0.09) 0%, transparent 60%), var(--bg-surface);
   border-bottom: 1px solid var(--bg-border);
 }
 
 .public-hero-section.compact {
   padding: 50px 0 36px;
-  background: radial-gradient(circle at 50% 10%, rgba(37, 99, 235, 0.08) 0%, transparent 60%), var(--bg-surface);
+  background: radial-gradient(circle at 50% 10%, rgba(16, 185, 129, 0.09) 0%, transparent 60%), var(--bg-surface);
 }
 
 .hero-glow-backdrop {
@@ -313,14 +360,18 @@
   color: #ffffff;
   font-size: 15px;
   font-weight: 600;
-  padding: 12px 24px;
+  padding: 0 24px;
+  height: 48px;
+  box-sizing: border-box;
   border-radius: var(--radius-md);
   cursor: pointer;
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 10px;
   box-shadow: var(--shadow-sm);
   transition: all 0.15s ease;
+  white-space: nowrap;
 }
 
 .btn-hero-primary:hover {
@@ -334,13 +385,17 @@
   color: var(--text-main);
   font-size: 15px;
   font-weight: 600;
-  padding: 12px 22px;
+  padding: 0 22px;
+  height: 48px;
+  box-sizing: border-box;
   border-radius: var(--radius-md);
   cursor: pointer;
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 9px;
   transition: all 0.15s ease;
+  white-space: nowrap;
 }
 
 .btn-hero-secondary:hover {
@@ -400,7 +455,7 @@
 }
 
 .public-section-padded.dark-bg {
-  background: radial-gradient(circle at 50% 0%, rgba(37, 99, 235, 0.05) 0%, transparent 70%), var(--bg-surface);
+  background: radial-gradient(circle at 50% 0%, rgba(16, 185, 129, 0.06) 0%, transparent 70%), var(--bg-surface);
   border-top: 1px solid var(--bg-border);
   border-bottom: 1px solid var(--bg-border);
 }
@@ -1643,9 +1698,9 @@
 }
 
 .legal-tab-btn.active {
-  background: rgba(37, 99, 235, 0.12);
+  background: var(--brand-light);
   color: var(--brand-primary);
-  border-color: rgba(37, 99, 235, 0.35);
+  border-color: var(--brand-border);
 }
 
 .legal-modal-body {
@@ -1660,8 +1715,8 @@
   font-weight: 800;
   letter-spacing: 0.08em;
   color: var(--brand-primary);
-  background: rgba(37, 99, 235, 0.1);
-  border: 1px solid rgba(37, 99, 235, 0.25);
+  background: var(--brand-light);
+  border: 1px solid var(--brand-border);
   padding: 3px 9px;
   border-radius: 20px;
   margin-bottom: 10px;
@@ -1722,13 +1777,10 @@
   .hero-headline {
     font-size: 38px;
   }
-  .four-pillars-grid {
-    grid-template-columns: repeat(2, 1fr);
-  }
-  .security-layers-grid {
-    grid-template-columns: repeat(2, 1fr);
-  }
-  .guarantees-grid {
+  .four-pillars-grid,
+  .security-layers-grid,
+  .guarantees-grid,
+  .roi-cards-grid {
     grid-template-columns: repeat(2, 1fr);
   }
   .solution-content-grid {
@@ -1737,9 +1789,6 @@
   .footer-top-grid {
     grid-template-columns: 1fr 1fr;
   }
-}
-
-@media (max-width: 768px) {
   .public-nav-links {
     display: none;
     position: absolute;
@@ -1749,62 +1798,184 @@
     background: var(--bg-surface);
     border-bottom: 1px solid var(--bg-border);
     flex-direction: column;
-    padding: 16px;
-    gap: 6px;
+    padding: 20px 16px;
+    gap: 8px;
+    z-index: 1000;
+    box-shadow: 0 20px 40px rgba(0, 0, 0, 0.45);
+    backdrop-filter: blur(20px);
+    -webkit-backdrop-filter: blur(20px);
   }
   .public-nav-links.open {
     display: flex;
+    animation: slideDownMobile 0.25s ease-out;
+  }
+  .public-nav-links.open .nav-link-btn {
+    width: 100%;
+    text-align: left;
+    justify-content: flex-start;
+    padding: 10px 14px;
+    font-size: 14.5px;
+  }
+  .mobile-drawer-actions {
+    margin-top: 14px;
+    padding-top: 14px;
+    border-top: 1px solid var(--bg-border);
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .mobile-drawer-btn-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+  }
+  .btn-ghost-drawer {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    padding: 10px 16px;
+    background: var(--bg-subtle);
+    border: 1px solid var(--bg-border);
+    border-radius: var(--radius-md);
+    color: var(--text-main);
+    font-size: 13.5px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: all 0.2s ease;
+  }
+  .btn-ghost-drawer:hover {
+    background: var(--brand-light);
+    border-color: var(--brand-primary);
+    color: var(--brand-primary);
   }
   .mobile-toggle-btn {
     display: flex;
   }
+  .guest-nav-actions {
+    display: none;
+  }
+}
+
+@media (max-width: 768px) {
+  .public-section-padded {
+    padding: 46px 0;
+  }
+  .public-hero-section {
+    padding: 48px 0 38px;
+  }
   .hero-headline {
     font-size: 30px;
   }
-  .hero-metrics-grid {
+  .hero-subtext {
+    font-size: 15px;
+  }
+  .section-header-centered h2 {
+    font-size: 25px;
+  }
+  .hero-cta-group,
+  .cta-btn-row {
     flex-direction: column;
-    gap: 14px;
+    width: 100%;
+    max-width: 380px;
+    margin: 0 auto 32px;
+    gap: 12px;
+  }
+  .cta-btn-row {
+    margin-bottom: 0;
+  }
+  .hero-cta-group .btn-hero-primary,
+  .hero-cta-group .btn-hero-secondary,
+  .cta-btn-row .btn-hero-primary,
+  .cta-btn-row .btn-hero-secondary {
+    width: 100%;
+    justify-content: center;
+  }
+  .hero-metrics-grid {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 12px;
+    width: 100%;
+    max-width: 380px;
+    margin: 0 auto;
+    padding: 16px 14px;
   }
   .metric-divider {
     display: none;
   }
-  .scenario-grid {
-    grid-template-columns: 1fr;
+  .metric-pill {
+    text-align: center;
   }
-  .four-pillars-grid {
-    grid-template-columns: 1fr;
+  .sandbox-role-tabs {
+    flex-wrap: wrap;
+    gap: 6px;
   }
-  .pricing-cards-grid {
-    grid-template-columns: 1fr;
+  .sandbox-role-tab {
+    flex: 1 1 auto;
+    justify-content: center;
+    text-align: center;
+    padding: 8px 12px;
+    font-size: 12px;
   }
-  .faq-accordion-grid {
-    grid-template-columns: 1fr;
+  .sandbox-scenario-body {
+    padding: 18px 14px;
   }
-  .contact-layout-grid {
-    grid-template-columns: 1fr;
-  }
-  .form-row-2 {
-    grid-template-columns: 1fr;
-  }
+  .scenario-grid,
+  .four-pillars-grid,
+  .security-layers-grid,
+  .guarantees-grid,
+  .roi-cards-grid,
+  .pricing-cards-grid,
+  .faq-accordion-grid,
+  .contact-layout-grid,
+  .form-row-2,
   .footer-top-grid {
     grid-template-columns: 1fr;
+  }
+  .solution-detail-card,
+  .contact-form-card {
+    padding: 22px 16px;
+  }
+  .cta-banner-card {
+    padding: 28px 18px;
+  }
+  .solution-metrics-banner {
+    flex-wrap: wrap;
+    gap: 16px;
+  }
+  .legal-modal-body {
+    padding: 18px 16px;
+  }
+  .legal-tabs-header {
+    gap: 6px;
+  }
+  .legal-tab-btn {
+    font-size: 11.5px;
+    padding: 6px 10px;
   }
   .footer-bottom-bar {
     flex-direction: column;
     gap: 10px;
     text-align: center;
   }
-  .public-nav-container {
+  .public-nav-container,
+  .public-container {
     padding: 0 16px;
   }
   .brand-badge-pill {
+    display: none;
+  }
+  .brand-title {
+    font-size: 16.5px;
+  }
+  .user-email-pill {
     display: none;
   }
   .guest-nav-actions .btn-ghost-nav {
     display: none;
   }
   .guest-nav-actions .btn-emerald-solid {
-    padding: 6px 12px;
+    padding: 0 14px;
     font-size: 13px;
   }
 }
@@ -1820,7 +1991,7 @@
 .docs-hero-section {
   padding: 64px 0 40px;
   text-align: center;
-  background: radial-gradient(circle at 50% 10%, rgba(37, 99, 235, 0.08) 0%, transparent 60%);
+  background: radial-gradient(circle at 50% 10%, rgba(16, 185, 129, 0.08) 0%, transparent 60%);
   border-bottom: 1px solid var(--bg-border);
 }
 
@@ -1899,7 +2070,7 @@
 }
 
 .docs-nav-btn.active {
-  background: rgba(37, 99, 235, 0.1);
+  background: var(--brand-light);
   color: var(--brand-primary);
   font-weight: 600;
 }
@@ -1988,8 +2159,8 @@
 }
 
 .docs-callout-box.info {
-  border-color: rgba(37, 99, 235, 0.3);
-  background: rgba(37, 99, 235, 0.05);
+  border-color: var(--brand-border);
+  background: var(--brand-light);
 }
 
 .docs-callout-box .callout-icon {

@@ -1,15 +1,14 @@
-name: Enterprise CI Workflow
+name: Enterprise SDLC CI Pipeline
 
 on:
   push:
-    branches: [ main ]
+    branches: [main]
   pull_request:
-    branches: [ main ]
+    branches: [main]
 
 jobs:
-  validate-and-build:
+  lint-build-and-unit-tests:
     runs-on: ubuntu-latest
-
     strategy:
       matrix:
         node-version: [20.x, 22.x]
@@ -27,11 +26,14 @@ jobs:
       - name: Install Monorepo Dependencies
         run: npm ci
 
-      - name: Validate API TypeScript Types
-        run: npm run build -w @rag-hub/api
+      - name: Run ESLint Static Analysis
+        run: npm run lint
 
-      - name: Validate Web TypeScript Types and Production Build
-        run: npm run build -w @rag-hub/web
+      - name: Validate TypeScript & Production Builds
+        run: npm run build
+
+      - name: Run API & Web Unit Tests
+        run: npm test
 
       - name: Verify Web Distribution Assets
         run: |
@@ -39,4 +41,65 @@ jobs:
           test -f apps/web/dist/robots.txt
           test -f apps/web/dist/sitemap.xml
           test -f apps/web/dist/.well-known/security.txt
-          echo "All enterprise assets successfully compiled."
+
+      - name: Audit Production Dependencies (Critical)
+        run: npm audit --omit=dev --audit-level=critical
+
+  postgres-rls-integration:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_DB: raghub
+          POSTGRES_USER: raghub
+          POSTGRES_PASSWORD: raghub
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U raghub -d raghub"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+
+    steps:
+      - name: Checkout Source Code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22.x
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22.x
+          cache: 'npm'
+
+      - name: Install Monorepo Dependencies
+        run: npm ci
+
+      - name: Apply Tracked SQL Migrations
+        env:
+          DATABASE_URL: postgresql://raghub:raghub@localhost:5432/raghub
+        run: npm run db:migrate
+
+      - name: Seed Enterprise Demo Data & Department Accounts
+        env:
+          DATABASE_URL: postgresql://raghub:raghub@localhost:5432/raghub
+        run: npm run db:seed
+
+      - name: Run Live PostgreSQL RLS, RBAC, & Audit Chain Integration Suite
+        env:
+          NODE_ENV: test
+          DATABASE_URL: postgresql://raghub:raghub@localhost:5432/raghub
+          APP_DATABASE_URL: postgresql://raghub_app:raghub-app-password@localhost:5432/raghub
+          WEBHOOK_ALLOW_LOCAL_HTTP: 'true'
+        run: npm run test:integration
+
+  docker-image-validation:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Source Code
+        uses: actions/checkout@v4
+
+      - name: Build Hardened API & Web Containers
+        run: |
+          docker build -f docker/api.Dockerfile -t raghub-api:ci .
+          docker build -f docker/web.Dockerfile --build-arg VITE_API_URL=/api -t raghub-web:ci .

@@ -4,7 +4,7 @@ services:
     environment:
       POSTGRES_DB: raghub
       POSTGRES_USER: raghub
-      POSTGRES_PASSWORD: raghub
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-raghub}
     ports: ["5432:5432"]
     volumes: ["raghub-data:/var/lib/postgresql/data"]
     healthcheck:
@@ -23,32 +23,52 @@ services:
         target: /docker-entrypoint-initdb.d/004_department_approval.sql
       - source: document_summaries
         target: /docker-entrypoint-initdb.d/005_document_summaries.sql
+      - source: contact_inquiries
+        target: /docker-entrypoint-initdb.d/006_contact_inquiries.sql
+      - source: department_users_seed
+        target: /docker-entrypoint-initdb.d/007_department_users_seed.sql
       - source: developer_and_system
         target: /docker-entrypoint-initdb.d/008_developer_and_system.sql
+      - source: sdlc_hardening
+        target: /docker-entrypoint-initdb.d/009_sdlc_rls_and_audit_hardening.sql
   api:
     build:
       context: .
       dockerfile: docker/api.Dockerfile
     environment:
-      DATABASE_URL: postgresql://raghub:raghub@db:5432/raghub
-      JWT_SECRET: ${JWT_SECRET:-replace-this-before-production}
+      NODE_ENV: ${NODE_ENV:-development}
+      PORT: 4000
+      DATABASE_URL: postgresql://raghub_app:${APP_DB_PASSWORD:-raghub-app-password}@db:5432/raghub
+      DB_RLS_ROLE: raghub_app
+      JWT_SECRET: ${JWT_SECRET:-development-only-secret-change-me}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       OPENAI_LLM_MODEL: ${OPENAI_LLM_MODEL:-gpt-4o-mini}
       GROQ_API_KEY: ${GROQ_API_KEY:-}
       GROQ_LLM_MODEL: ${GROQ_LLM_MODEL:-qwen/qwen3.8-27b}
-      WEB_ORIGIN: http://localhost:5173
+      WEB_ORIGIN: ${WEB_ORIGIN:-http://localhost:5173}
     ports: ["4000:4000"]
     depends_on:
       db:
         condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://localhost:4000/api/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    security_opt:
+      - no-new-privileges:true
   web:
     build:
       context: .
       dockerfile: docker/web.Dockerfile
       args:
-        VITE_API_URL: http://localhost:4000/api
+        VITE_API_URL: ${VITE_API_URL:-/api}
     ports: ["5173:80"]
-    depends_on: [api]
+    depends_on:
+      api:
+        condition: service_healthy
+    security_opt:
+      - no-new-privileges:true
 volumes:
   raghub-data:
 configs:
@@ -62,6 +82,11 @@ configs:
     file: ./apps/api/sql/004_department_approval.sql
   document_summaries:
     file: ./apps/api/sql/005_document_summaries.sql
+  contact_inquiries:
+    file: ./apps/api/sql/006_contact_inquiries.sql
+  department_users_seed:
+    file: ./apps/api/sql/007_department_users_seed.sql
   developer_and_system:
     file: ./apps/api/sql/008_developer_and_system.sql
-
+  sdlc_hardening:
+    file: ./apps/api/sql/009_sdlc_rls_and_audit_hardening.sql

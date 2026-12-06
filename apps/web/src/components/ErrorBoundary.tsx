@@ -46,27 +46,27 @@ export class ErrorBoundary extends Component<Props, State> {
           alignItems: 'center',
           justifyContent: 'center',
           padding: '24px',
-          background: 'var(--bg-main, #0b0f19)',
+          background: 'var(--bg-surface, #0a0f14)',
           color: 'var(--text-main, #f1f5f9)',
-          fontFamily: "'Inter', system-ui, -apple-system, sans-serif",
+          fontFamily: "'Plus Jakarta Sans', 'Inter', system-ui, -apple-system, sans-serif",
         }}>
           <div style={{
             maxWidth: '560px',
             width: '100%',
-            background: 'var(--bg-surface, #131b2e)',
+            background: 'var(--bg-card, #101720)',
             border: '1px solid var(--bg-border, rgba(255, 255, 255, 0.1))',
             borderRadius: '16px',
             padding: '36px',
-            boxShadow: '0 20px 25px -5px rgba(0, 0, 0, 0.3), 0 8px 10px -6px rgba(0, 0, 0, 0.3)',
+            boxShadow: 'var(--shadow-lg, 0 20px 25px -5px rgba(0, 0, 0, 0.3))',
             textAlign: 'center',
           }}>
             <div style={{
               width: '56px',
               height: '56px',
               borderRadius: '14px',
-              background: 'rgba(239, 68, 68, 0.15)',
+              background: 'var(--status-alert-bg, rgba(239, 68, 68, 0.15))',
               border: '1px solid rgba(239, 68, 68, 0.3)',
-              color: '#ef4444',
+              color: 'var(--status-alert, #f87171)',
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
@@ -75,22 +75,22 @@ export class ErrorBoundary extends Component<Props, State> {
               <AlertTriangle size={28} />
             </div>
 
-            <h1 style={{ fontSize: '20px', fontWeight: 600, marginBottom: '8px', color: 'var(--text-main, #fff)' }}>
+            <h1 style={{ fontSize: '20px', fontWeight: 600, marginBottom: '8px', color: 'var(--text-main, #f1f5f9)' }}>
               Application Encountered an Exception
             </h1>
-            <p style={{ fontSize: '14px', color: 'var(--text-secondary, #94a3b8)', lineHeight: 1.5, marginBottom: '24px' }}>
+            <p style={{ fontSize: '14px', color: 'var(--text-muted, #94a3b8)', lineHeight: 1.5, marginBottom: '24px' }}>
               The enterprise runtime caught an unexpected view error. Your session data remains safe under Row-Level Security isolation.
             </p>
 
             {this.state.error && (
               <div style={{
-                background: 'rgba(0, 0, 0, 0.35)',
-                border: '1px solid rgba(255, 255, 255, 0.08)',
+                background: 'var(--surface-sunken, rgba(0, 0, 0, 0.35))',
+                border: '1px solid var(--bg-border, rgba(255, 255, 255, 0.08))',
                 borderRadius: '8px',
                 padding: '12px',
                 fontSize: '12px',
                 fontFamily: "'JetBrains Mono', monospace",
-                color: '#f87171',
+                color: 'var(--status-alert, #f87171)',
                 textAlign: 'left',
                 overflowX: 'auto',
                 marginBottom: '24px',
@@ -110,7 +110,7 @@ export class ErrorBoundary extends Component<Props, State> {
                   gap: '8px',
                   padding: '10px 18px',
                   borderRadius: '8px',
-                  background: 'var(--brand-primary, #2563eb)',
+                  background: 'var(--brand-primary, #10b981)',
                   color: '#fff',
                   border: 'none',
                   fontSize: '13px',

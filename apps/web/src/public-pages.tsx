@@ -11,31 +11,24 @@ import {
   ArrowRight,
   BookOpen,
   Users,
-  Search,
   Check,
-  ExternalLink,
-  ChevronRight,
   Sparkles,
   BarChart3,
   Server,
-  Globe,
   Mail,
   Phone,
   FileCheck,
   AlertCircle,
   Clock,
-  HelpCircle,
   Database,
   Sun,
   Moon,
-  Code,
   Copy,
   Terminal,
-  Download,
   X
 } from 'lucide-react';
 
-const API = import.meta.env.VITE_API_URL || 'http://localhost:4000/api';
+import { apiRequest } from './lib/api';
 
 // ---------------------------------------------------------------------------
 // PUBLIC NAVIGATION HEADER
@@ -43,7 +36,7 @@ const API = import.meta.env.VITE_API_URL || 'http://localhost:4000/api';
 export function PublicHeader({
   activePage,
   setActivePage,
-  onOpenAuth,
+  onOpenAuth: _onOpenAuth,
   onOpenWorkspace,
   isAuthenticated,
   userEmail,
@@ -117,6 +110,37 @@ export function PublicHeader({
           >
             Contact Sales
           </button>
+
+          <div className="mobile-drawer-actions">
+            {isAuthenticated ? (
+              <button
+                type="button"
+                className="btn-emerald-solid full-width"
+                onClick={() => { onOpenWorkspace(); setMobileMenuOpen(false); }}
+              >
+                <span>Enter Workspace</span>
+                <ArrowRight size={14} />
+              </button>
+            ) : (
+              <div className="mobile-drawer-btn-grid">
+                <button
+                  type="button"
+                  className="btn-ghost-drawer"
+                  onClick={() => { setActivePage('auth'); setMobileMenuOpen(false); }}
+                >
+                  <Lock size={14} />
+                  <span>Sign In</span>
+                </button>
+                <button
+                  type="button"
+                  className="btn-emerald-solid"
+                  onClick={() => { setActivePage('contact'); setMobileMenuOpen(false); }}
+                >
+                  <span>Book Demo</span>
+                </button>
+              </div>
+            )}
+          </div>
         </nav>
 
         <div className="public-nav-actions">
@@ -587,25 +611,35 @@ export function PlatformPage({
 // PAGE 2: SOLUTIONS & HOW IT HELPS
 // ---------------------------------------------------------------------------
 export function SolutionsPage({
-  setActivePage,
-  onOpenAuth,
+  setActivePage: _setActivePage,
+  onOpenAuth: _onOpenAuth,
   subSection
 }: {
   setActivePage: (p: 'platform' | 'solutions' | 'security' | 'pricing' | 'contact' | 'docs' | 'auth', sub?: string) => void;
   onOpenAuth: () => void;
   subSection?: string | null;
 }) {
-  const [selectedSolution, setSelectedSolution] = useState<'finance' | 'legal' | 'devops' | 'hr'>('finance');
+  const [selectedSolution, setSelectedSolution] = useState<'finance' | 'legal' | 'devops' | 'hr'>(() =>
+    subSection && ['finance', 'legal', 'devops', 'hr'].includes(subSection) ? (subSection as any) : 'finance'
+  );
+  const [prevSubSection, setPrevSubSection] = useState(subSection);
+
+  if (subSection !== prevSubSection) {
+    setPrevSubSection(subSection);
+    if (subSection && ['finance', 'legal', 'devops', 'hr'].includes(subSection)) {
+      setSelectedSolution(subSection as any);
+    }
+  }
 
   useEffect(() => {
     if (subSection && ['finance', 'legal', 'devops', 'hr'].includes(subSection)) {
-      setSelectedSolution(subSection as any);
-      setTimeout(() => {
+      const timer = setTimeout(() => {
         const el = document.getElementById('solutions-tabs');
         if (el) {
           el.scrollIntoView({ behavior: 'smooth', block: 'start' });
         }
       }, 60);
+      return () => clearTimeout(timer);
     }
   }, [subSection]);
 
@@ -1013,8 +1047,8 @@ export function SolutionsPage({
 // PAGE 3: SECURITY & TRUST CENTER
 // ---------------------------------------------------------------------------
 export function SecurityPage({
-  setActivePage,
-  onOpenAuth,
+  setActivePage: _setActivePage,
+  onOpenAuth: _onOpenAuth,
   subSection
 }: {
   setActivePage: (p: 'platform' | 'solutions' | 'security' | 'pricing' | 'contact' | 'docs' | 'auth', sub?: string) => void;
@@ -1203,7 +1237,7 @@ export function SecurityPage({
                 <tr>
                   <td>Approve User & Dept Registrations</td>
                   <td>✅ Organization-Wide</td>
-                  <td>✅ Own Department</td>
+                  <td>❌ Tenant Admin Only</td>
                   <td>❌ No Approval</td>
                   <td>❌ No Approval</td>
                 </tr>
@@ -1439,16 +1473,13 @@ export function ContactPage({
     setSubmitting(true);
     setErrorMessage('');
     try {
-      const res = await fetch(API + '/contact', {
+      await apiRequest('/contact', undefined, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(formData)
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Submission failed');
       setSubmitted(true);
     } catch (err: any) {
-      setErrorMessage(err.message || 'Error submitting request. Please try again.');
+      setErrorMessage(err.message || 'Error submitting request. Please check server connectivity and try again.');
     } finally {
       setSubmitting(false);
     }
@@ -1650,24 +1681,36 @@ export function ContactPage({
 export function DocsPage({
   onOpenAuth,
   subSection,
-  setActivePage
+  setActivePage: _setActivePage
 }: {
   onOpenAuth: () => void;
   subSection?: string | null;
   setActivePage?: (p: 'platform' | 'solutions' | 'security' | 'pricing' | 'contact' | 'docs' | 'auth', sub?: string) => void;
 }) {
-  const [activeSection, setActiveSection] = useState<'architecture' | 'retrieval' | 'ingestion' | 'rbac' | 'api' | 'compliance'>('architecture');
+  const [activeSection, setActiveSection] = useState<'architecture' | 'retrieval' | 'ingestion' | 'rbac' | 'api' | 'compliance'>(() =>
+    subSection && ['architecture', 'retrieval', 'ingestion', 'rbac', 'api', 'compliance'].includes(subSection)
+      ? (subSection as any)
+      : 'architecture'
+  );
+  const [prevSubSection, setPrevSubSection] = useState(subSection);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+
+  if (subSection !== prevSubSection) {
+    setPrevSubSection(subSection);
+    if (subSection && ['architecture', 'retrieval', 'ingestion', 'rbac', 'api', 'compliance'].includes(subSection)) {
+      setActiveSection(subSection as any);
+    }
+  }
 
   useEffect(() => {
     if (subSection && ['architecture', 'retrieval', 'ingestion', 'rbac', 'api', 'compliance'].includes(subSection)) {
-      setActiveSection(subSection as any);
-      setTimeout(() => {
+      const timer = setTimeout(() => {
         const el = document.querySelector('.docs-content-panel');
         if (el) {
           el.scrollIntoView({ behavior: 'smooth', block: 'start' });
         }
       }, 60);
+      return () => clearTimeout(timer);
     }
   }, [subSection]);
 
@@ -1996,7 +2039,7 @@ LIMIT 5;`}
                     <tr>
                       <td><strong>Member</strong></td>
                       <td>Assigned Dept Only</td>
-                      <td>Assigned Dept Only</td>
+                      <td>Query Only (No Upload)</td>
                       <td>No Access</td>
                     </tr>
                     <tr>
@@ -2029,7 +2072,7 @@ LIMIT 5;`}
                     <button
                       type="button"
                       className="btn-copy-code"
-                      onClick={() => copyToClipboard(`curl -X POST http://localhost:4000/api/auth/login \\\n  -H "Content-Type: application/json" \\\n  -d '{"companySlug":"acme","email":"ops@acme.demo","password":"demo-password"}'`, 'curl-login')}
+                      onClick={() => copyToClipboard(`curl -X POST http://localhost:4000/api/auth/login \\\n  -H "Content-Type: application/json" \\\n  -d '{"tenantSlug":"acme","email":"ops@acme.demo","password":"demo-password"}'`, 'curl-login')}
                     >
                       {copiedId === 'curl-login' ? <Check size={13} /> : <Copy size={13} />}
                       <span>{copiedId === 'curl-login' ? 'Copied' : 'Copy'}</span>
@@ -2039,7 +2082,7 @@ LIMIT 5;`}
 {`curl -X POST http://localhost:4000/api/auth/login \\
   -H "Content-Type: application/json" \\
   -d '{
-    "companySlug": "acme",
+    "tenantSlug": "acme",
     "email": "ops@acme.demo",
     "password": "demo-password"
   }'`}
@@ -2238,11 +2281,20 @@ export function LegalModal({
   onClose: () => void;
   onSelectModal: (type: 'privacy' | 'terms' | 'sovereignty') => void;
 }) {
+  useEffect(() => {
+    if (!activeModal) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [activeModal, onClose]);
+
   if (!activeModal) return null;
 
   return (
-    <div className="modal-backdrop" onClick={onClose} style={{ zIndex: 12000 }}>
-      <div className="modal-card legal-modal-card" onClick={e => e.stopPropagation()}>
+    <div className="modal-backdrop" onClick={onClose} style={{ zIndex: 12000 }} role="presentation">
+      <div className="modal-card legal-modal-card" role="dialog" aria-modal="true" aria-label="Enterprise Legal & Policy Information" onClick={e => e.stopPropagation()}>
         <div className="modal-header">
           <div className="legal-tabs-header">
             <button

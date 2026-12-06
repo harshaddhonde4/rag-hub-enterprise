@@ -1,0 +1,8 @@
+node_modules/
+dist/
+dist-test/
+apps/*/dist/
+apps/*/dist-test/
+package-lock.json
+work/
+outputs/

@@ -4,8 +4,8 @@
   "description": "Zero-leakage multi-tenant RAG platform with PostgreSQL pgvector and kernel-enforced Row-Level Security.",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#0b0f19",
-  "theme_color": "#2563eb",
+  "background_color": "#0a0f14",
+  "theme_color": "#059669",
   "icons": [
     {
       "src": "/favicon.svg",

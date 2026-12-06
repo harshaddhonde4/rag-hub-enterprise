@@ -1,14 +1,28 @@
 {
   "name": "rag-hub",
   "private": true,
-  "workspaces": ["apps/*"],
+  "workspaces": [
+    "apps/*"
+  ],
   "scripts": {
     "dev": "concurrently \"npm run dev -w @rag-hub/api\" \"npm run dev -w @rag-hub/web\"",
     "build": "npm run build --workspaces",
+    "test": "npm run test -w @rag-hub/api && npm run test -w @rag-hub/web",
+    "test:integration": "npm run test:integration -w @rag-hub/api",
+    "lint": "eslint .",
+    "format:check": "prettier --check \"apps/*/src/**/*.{ts,tsx,css}\" \"apps/api/test/**/*.ts\"",
     "start": "npm run start -w @rag-hub/api",
     "db:up": "docker compose up -d db",
-    "db:migrate": "psql \"$DATABASE_URL\" -f apps/api/sql/001_init.sql -f apps/api/sql/003_registration_workflow.sql -f apps/api/sql/004_department_approval.sql -f apps/api/sql/005_document_summaries.sql",
-    "db:seed": "npm run db:seed -w @rag-hub/api"
+    "db:migrate": "npm run db:migrate -w @rag-hub/api",
+    "db:seed": "npm run db:seed -w @rag-hub/api",
+    "db:seed:demo": "npm run db:seed:demo -w @rag-hub/api"
   },
-  "devDependencies": { "concurrently": "^9.1.2" }
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "concurrently": "^9.1.2",
+    "eslint": "^10.16.0",
+    "eslint-plugin-react-hooks": "^7.1.1",
+    "prettier": "^3.10.1",
+    "typescript-eslint": "^8.74.0"
+  }
 }

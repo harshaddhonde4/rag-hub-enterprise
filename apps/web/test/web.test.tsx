@@ -1,0 +1,273 @@
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { apiRequest, disableExplicitSandbox, enableExplicitSandbox, isExplicitSandboxActive } from '../src/lib/api';
+import { buildAnswerMarkdown, buildAuditCsv, sanitizeCsvCell } from '../src/lib/export';
+import { canUserPerform, getDefaultTab, isTabAllowed } from '../src/lib/rbac';
+import { resolveLocationState } from '../src/lib/routing';
+import { handleSandboxApi } from '../src/sandbox-store';
+import { AuditTab } from '../src/features/audit/AuditTab';
+import { DocumentsTab } from '../src/features/documents/DocumentsTab';
+import { ObservabilityTab } from '../src/features/observability/ObservabilityTab';
+
+describe('Web Export & CSV Formula-Injection Protection', () => {
+  it('should neutralize dangerous formula prefixes in CSV export', () => {
+    assert.equal(sanitizeCsvCell('=CMD("calc")'), '"\'=CMD(""calc"")"');
+    assert.equal(sanitizeCsvCell('+1+1'), '"\'+1+1"');
+    assert.equal(sanitizeCsvCell('-2*3'), '"\'-2*3"');
+    assert.equal(sanitizeCsvCell('@SUM(A1)'), '"\'@SUM(A1)"');
+    assert.equal(sanitizeCsvCell('auth.login'), '"auth.login"');
+
+    const csv = buildAuditCsv([
+      {
+        id: '1',
+        action: 'rag.query',
+        entityType: 'department',
+        actorId: 'actor-1',
+        cryptoHash: 'abc123',
+        metadata: { formula: '=1+1' },
+        createdAt: '2026-10-01T10:00:00.000Z'
+      }
+    ]);
+    assert.match(csv, /^Timestamp,Action,EntityType,ActorId,Hash,Metadata/);
+    assert.match(csv, /"rag\.query"/);
+  });
+
+  it('should export Markdown briefings using ISO timestamps without Invalid Date', () => {
+    const md = buildAnswerMarkdown(
+      {
+        id: 'm1',
+        sender: 'assistant',
+        text: 'Travel meal per diem is $85/day.',
+        timestamp: '01:24 PM',
+        createdAtIso: '2026-10-05T12:00:00.000Z',
+        citations: [{ documentId: 'd1', title: 'Travel.md', chunk: 0, text: 'Per diem is $85/day.', score: 0.91 }]
+      },
+      'Acme Corp',
+      'Finance'
+    );
+    assert.doesNotMatch(md, /Invalid Date/);
+    assert.match(md, /2026-10-05T12:00:00\.000Z/);
+    assert.match(md, /\[1\] Travel\.md/);
+  });
+});
+
+describe('Frontend RBAC Least-Privilege Matrix', () => {
+  it('should align tab and action permissions across roles', () => {
+    assert.equal(canUserPerform('member', 'rag:query'), true);
+    assert.equal(canUserPerform('member', 'documents:write'), false);
+    assert.equal(canUserPerform('member', 'documents:delete'), false);
+
+    assert.equal(canUserPerform('department_admin', 'documents:write'), true);
+    assert.equal(canUserPerform('department_admin', 'documents:delete'), true);
+
+    assert.equal(canUserPerform('auditor', 'rag:query'), false);
+    assert.equal(canUserPerform('auditor', 'documents:write'), false);
+    assert.equal(canUserPerform('auditor', 'audit:read'), true);
+    assert.equal(getDefaultTab('auditor', false), 'audit');
+
+    assert.equal(isTabAllowed('developers', 'department_admin', false), false);
+    assert.equal(isTabAllowed('developers', 'tenant_admin', false), true);
+    assert.equal(isTabAllowed('platform', 'tenant_admin', false), false);
+    assert.equal(isTabAllowed('platform', 'tenant_admin', true), true);
+  });
+});
+
+describe('Explicit-Only Sandbox & Auth Failure Isolation', () => {
+  it('should never fall back to sandbox mode when live login fails with 401 or 503', async () => {
+    disableExplicitSandbox();
+    const origFetch = globalThis.fetch;
+    try {
+      globalThis.fetch = async () =>
+        new Response(JSON.stringify({ error: 'Invalid email, password, or tenant.' }), {
+          status: 401,
+          headers: { 'Content-Type': 'application/json' }
+        });
+
+      await assert.rejects(
+        () =>
+          apiRequest('/auth/login', undefined, {
+            method: 'POST',
+            body: JSON.stringify({ email: 'ops@acme.demo', password: 'wrong-password', tenantSlug: 'acme' })
+          }),
+        /Invalid email, password, or tenant/
+      );
+      assert.equal(isExplicitSandboxActive(), false);
+
+      globalThis.fetch = async () =>
+        new Response(JSON.stringify({ error: 'Service unavailable' }), {
+          status: 503,
+          headers: { 'Content-Type': 'application/json' }
+        });
+      await assert.rejects(() => apiRequest('/health'), /Service unavailable/);
+      assert.equal(isExplicitSandboxActive(), false);
+    } finally {
+      globalThis.fetch = origFetch;
+      disableExplicitSandbox();
+    }
+  });
+
+  it('should validate passwords and assign least-privilege member role in explicit sandbox mode', () => {
+    assert.throws(
+      () =>
+        handleSandboxApi('/auth/login', undefined, {
+          method: 'POST',
+          body: JSON.stringify({ email: 'ops@acme.demo', password: 'wrong-password', tenantSlug: 'acme' })
+        }),
+      /Invalid email, password, or tenant/
+    );
+
+    const unknownLogin = handleSandboxApi('/auth/login', undefined, {
+      method: 'POST',
+      body: JSON.stringify({ email: 'newuser@contoso.com', password: 'valid-password-123', tenantSlug: 'contoso' })
+    });
+    assert.equal(unknownLogin.user.role, 'member');
+    enableExplicitSandbox();
+    disableExplicitSandbox();
+  });
+});
+
+describe('Modular React Component Rendering', () => {
+  it('should render DocumentsTab without upload controls for member role and with upload controls for department_admin', () => {
+    const baseProps = {
+      isCompanyAdmin: false,
+      departments: [{ id: 'd1', name: 'Operations' }],
+      uploadDepartments: [{ id: 'd1', name: 'Operations' }],
+      uploadDeptId: 'd1',
+      setUploadDeptId: () => {},
+      uploadClassification: 'internal' as const,
+      setUploadClassification: () => {},
+      uploadFile: null,
+      setUploadFile: () => {},
+      isUploading: false,
+      onUpload: () => {},
+      documents: [],
+      filteredDocs: [],
+      docSearch: '',
+      setDocSearch: () => {},
+      docClassificationFilter: 'all' as const,
+      setDocClassificationFilter: () => {},
+      onOpenBriefing: () => {},
+      onGenerateSummary: () => {},
+      onOpenToolForDoc: () => {},
+      onAskDocInChat: () => {},
+      onInspectReferences: () => {},
+      onDeleteDocument: () => {}
+    };
+
+    const memberHtml = renderToStaticMarkup(React.createElement(DocumentsTab, { ...baseProps, role: 'member' }));
+    assert.match(memberHtml, /Read-Only Knowledge Access/);
+    assert.doesNotMatch(memberHtml, /Upload &amp; Index/);
+
+    const deptAdminHtml = renderToStaticMarkup(React.createElement(DocumentsTab, { ...baseProps, role: 'department_admin' }));
+    assert.match(deptAdminHtml, /Upload &amp; Index/);
+  });
+
+  it('should render AuditTab tamper alert and ObservabilityTab live telemetry dynamically', () => {
+    const auditHtml = renderToStaticMarkup(
+      React.createElement(AuditTab, {
+        auditLogs: [],
+        filteredAuditLogs: [],
+        auditSearch: '',
+        setAuditSearch: () => {},
+        auditActionFilter: 'ALL',
+        setAuditActionFilter: () => {},
+        auditVerifying: false,
+        auditVerifyResult: {
+          verified: false,
+          integrityStatus: 'TAMPER_DETECTED',
+          eventsValidated: 5,
+          brokenAtEventId: '42',
+          algorithm: 'SHA-256',
+          certifiedTimestamp: '2026-10-05T12:00:00.000Z',
+          merkleRoot: 'deadbeef'.repeat(8)
+        },
+        onVerifyAuditChain: () => {},
+        onDownloadCsv: () => {},
+        onDownloadJson: () => {},
+        onRefresh: () => {}
+      })
+    );
+    assert.match(auditHtml, /Integrity Breach Detected at Event #42/);
+
+    const obsHtml = renderToStaticMarkup(
+      React.createElement(ObservabilityTab, {
+        telemetry: {
+          subsystems: {
+            database: { status: 'healthy', engine: 'PostgreSQL 16.4 Custom', latencyMs: 7, totalPoolConnections: 5, idlePoolConnections: 4, activeDbRole: 'raghub_app' },
+            vectorEngine: { status: 'healthy', extension: 'pgvector 0.7.4', indexType: 'HNSW', indexedChunksInTenant: 99 },
+            inferenceGateway: { status: 'operational', primaryProvider: 'Groq', primaryModel: 'llama-3.3-70b-versatile', fallbackProvider: 'Extractive' },
+            securityKernel: { isolationMechanism: 'FORCE RLS', scopeSettings: ['app.tenant_id'], boundaryVerified: true }
+          },
+          telemetry: { observedAvailabilityPct: 99.42, errorRatePct: 0.58, totalRequests: 173, p50LatencyMs: 12, p95LatencyMs: 47, ragQueries: 25, rlsProbes: 3, uptimeSeconds: 900, rssMb: 120 }
+        },
+        analyticsData: null,
+        diagnosticsRunning: false,
+        diagnosticsResults: null,
+        diagnosticsTimestamp: null,
+        onRunDiagnostics: () => {},
+        onRefresh: () => {}
+      })
+    );
+    assert.match(obsHtml, /99\.42%/);
+    assert.match(obsHtml, /PostgreSQL 16\.4 Custom/);
+    assert.match(obsHtml, /raghub_app/);
+    assert.match(obsHtml, /47 ms/);
+  });
+});
+
+describe('SPA Routing & Admin Navigation Stability', () => {
+  it('should keep authenticated users in workspace when switching tabs even if pathname still contains /auth or /platform', () => {
+    const adminApprovals = resolveLocationState({ pathname: '/auth', hash: '#tab-approvals', search: '' }, true);
+    assert.equal(adminApprovals.viewMode, 'workspace');
+    assert.equal(adminApprovals.activeTab, 'approvals');
+    assert.equal(adminApprovals.normalizedWorkspaceUrl, '/#tab-approvals');
+
+    const platformAdmin = resolveLocationState({ pathname: '/auth', hash: '#tab-platform', search: '' }, true);
+    assert.equal(platformAdmin.viewMode, 'workspace');
+    assert.equal(platformAdmin.activeTab, 'platform');
+    assert.equal(platformAdmin.normalizedWorkspaceUrl, '/#tab-platform');
+
+    const enterFromPublic = resolveLocationState({ pathname: '/platform', hash: '#workspace', search: '' }, true, 'audit');
+    assert.equal(enterFromPublic.viewMode, 'workspace');
+    assert.equal(enterFromPublic.activeTab, 'audit');
+  });
+
+  it('should resolve clean workspace tabs, public pages, and fail closed to auth without token', () => {
+    const cleanTab = resolveLocationState({ pathname: '/', hash: '#tab-developers', search: '' }, true);
+    assert.equal(cleanTab.viewMode, 'workspace');
+    assert.equal(cleanTab.activeTab, 'developers');
+    assert.equal(cleanTab.normalizedWorkspaceUrl, undefined);
+
+    const publicSolutions = resolveLocationState({ pathname: '/solutions/finance', hash: '', search: '' }, true);
+    assert.equal(publicSolutions.viewMode, 'public');
+    assert.equal(publicSolutions.publicPage, 'solutions');
+    assert.equal(publicSolutions.publicSubSection, 'finance');
+
+    const unauthWorkspace = resolveLocationState({ pathname: '/auth', hash: '#tab-approvals', search: '' }, false);
+    assert.equal(unauthWorkspace.viewMode, 'public');
+    assert.equal(unauthWorkspace.publicPage, 'auth');
+  });
+
+  it('should attach HTTP status codes to apiRequest errors so non-401 errors do not log out admins', async () => {
+    const origFetch = globalThis.fetch;
+    try {
+      globalThis.fetch = async () =>
+        new Response(JSON.stringify({ error: 'Temporary upstream error' }), {
+          status: 500,
+          headers: { 'Content-Type': 'application/json' }
+        });
+      let caught: (Error & { status?: number }) | undefined;
+      try {
+        await apiRequest('/admin/users', 'valid-token');
+      } catch (err) {
+        caught = err as Error & { status?: number };
+      }
+      assert.equal(caught?.status, 500);
+      assert.match(caught?.message || '', /Temporary upstream error/);
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+  });
+});

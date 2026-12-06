@@ -59,7 +59,7 @@ Even in the hypothetical event of application middleware misconfiguration, SQL i
 |  |     English tsvector GIN index for keywordBM25 matching                                      |  |
 |  |                                                                                              |  |
 |  |  4. Immutable Compliance Telemetry:                                                           |  |
-|  |     audit_logs table capturing actor, action, entity, metadata, and timestamps                |  |
+|  |     audit_events table with hash-chained SHA-256 links & append-only PG triggers              |  |
 |  |     COMMIT;                                                                                  |  |
 |  +----------------------------------------------------------------------------------------------+  |
 +----------------------------------------------------------------------------------------------------+
@@ -74,42 +74,45 @@ Even in the hypothetical event of application middleware misconfiguration, SQL i
 PostgreSQL Row-Level Security restricts rows returned or mutated based on user session properties.
 
 ```sql
--- Enable Row Level Security on core entities
-ALTER TABLE companies ENABLE ROW LEVEL SECURITY;
-ALTER TABLE departments ENABLE ROW LEVEL SECURITY;
+-- Enable & force Row Level Security on tenant-isolated tables
 ALTER TABLE documents ENABLE ROW LEVEL SECURITY;
+ALTER TABLE documents FORCE ROW LEVEL SECURITY;
 ALTER TABLE document_chunks ENABLE ROW LEVEL SECURITY;
-ALTER TABLE audit_logs ENABLE ROW LEVEL SECURITY;
+ALTER TABLE document_chunks FORCE ROW LEVEL SECURITY;
+ALTER TABLE audit_events ENABLE ROW LEVEL SECURITY;
+ALTER TABLE audit_events FORCE ROW LEVEL SECURITY;
 
--- Tenant Isolation Policy on Documents
-CREATE POLICY tenant_isolation_documents ON documents
+-- Tenant Isolation Policy on Documents (with NULLIF & WITH CHECK)
+CREATE POLICY document_tenant_scope ON documents
   FOR ALL
   USING (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid)
   WITH CHECK (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid);
 
 -- Tenant Isolation Policy on Document Vector Chunks
-CREATE POLICY tenant_isolation_chunks ON document_chunks
+CREATE POLICY chunk_tenant_scope ON document_chunks
   FOR ALL
   USING (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid)
   WITH CHECK (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid);
 ```
 
-### 3.2 Transaction Execution Pattern
+### 3.2 Transaction Execution Pattern (Non-Superuser `raghub_app`)
 
-Whenever the API executes a database operation on behalf of an authenticated user, it wraps the connection query inside a transactional session:
+Whenever the API executes a tenant-scoped database operation, it wraps the connection query inside a transactional session running under the unprivileged `raghub_app` (`NOBYPASSRLS`) role:
 
 ```typescript
-export async function withTenantContext<T>(
-  tenantId: string,
-  userId: string,
-  fn: (client: PoolClient) => Promise<T>
+export async function inTenantTransaction<T>(
+  session: Session,
+  work: (client: PoolClient) => Promise<T>
 ): Promise<T> {
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
-    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantId]);
-    await client.query("SELECT set_config('app.user_id', $2, true)", [userId]);
-    const result = await fn(client);
+    await client.query('SET LOCAL ROLE raghub_app');
+    await client.query("SELECT set_config('app.tenant_id', $1, true), set_config('app.user_id', $2, true)", [
+      session.tenantId,
+      session.userId
+    ]);
+    const result = await work(client);
     await client.query('COMMIT');
     return result;
   } catch (err) {
@@ -188,11 +191,11 @@ The top $K$ chunks (default $K=5$) are assembled into the grounded context promp
 | **Manage Company Users & Approvals** | ❌ Blocked | ✅ Full | ❌ Blocked | ❌ Blocked | ❌ Blocked |
 | **Create / Delete Departments** | ❌ Blocked | ✅ Full | ❌ Blocked | ❌ Blocked | ❌ Blocked |
 | **Upload Documents to Any Dept** | ❌ Blocked | ✅ Full | ❌ Blocked | ❌ Blocked | ❌ Blocked |
-| **Upload Documents to Assigned Dept** | ❌ Blocked | ✅ Full | ✅ Full | ✅ Full | ❌ Read-Only |
+| **Upload Documents to Assigned Dept** | ❌ Blocked | ✅ Full | ✅ Full | ❌ Blocked | ❌ Read-Only |
 | **Knowledge Chat Query in Assigned Dept**| ❌ Blocked | ✅ Full | ✅ Full | ✅ Full | ❌ Read-Only |
 | **Delete Documents & Vector Chunks** | ❌ Blocked | ✅ Full | ✅ Assigned | ❌ Blocked | ❌ Blocked |
-| **View Immutable Audit Logs** | ✅ Platform | ✅ Company | ❌ Blocked | ❌ Blocked | ✅ Read-Only |
-| **Export Compliance CSV / JSON** | ✅ Full | ✅ Full | ❌ Blocked | ❌ Blocked | ✅ Full |
+| **View Immutable Audit Logs** | ❌ Blocked | ✅ Company | ❌ Blocked | ❌ Blocked | ✅ Read-Only |
+| **Export Compliance CSV / JSON** | ❌ Blocked | ✅ Full | ❌ Blocked | ❌ Blocked | ✅ Full |
 
 ---
 
@@ -263,8 +266,8 @@ Deletes a document and cascades vector chunk removal from `document_chunks`.
 
 ### 7.3 Retrieval & Intelligence Endpoints
 
-#### `POST /api/query/rag`
-Executes grounded question answering with verified citations.
+#### `POST /api/rag/query`
+Executes grounded question answering with verified citations (`rag:query` capability & API key scope).
 - **Request Headers:** `Authorization: Bearer <token>`, `Content-Type: application/json`
 - **Request Body:**
   ```json
@@ -280,48 +283,57 @@ Executes grounded question answering with verified citations.
     "answer": "Domestic travel per diem meal allowance is capped at $85/day ($20 breakfast, $25 lunch, $40 dinner). International travel is capped at $125/day.",
     "citations": [
       {
+        "documentId": "doc-uuid",
         "title": "Corporate-Travel-&-Expense-Reimbursement-Policy.md",
+        "chunk": 0,
         "text": "The Acme Corporate Travel & Expense Policy outlines specific allowances...",
         "score": 0.032,
         "matchType": "hybrid",
         "vectorScore": 0.89
       }
     ],
-    "generation": "Groq Qwen 2.5",
-    "latencyMs": 118
+    "generation": "Groq (qwen/qwen3.8-27b) grounded generation",
+    "retrieval": "Hybrid RRF (pgvector cosine + PostgreSQL tsvector lexical)"
   }
   ```
 
-#### `POST /api/quick-tools/analyze`
-Executes pre-built enterprise document intelligence workflows (`summarize`, `checklist`, `compare`).
+#### `POST /api/documents/:documentId/summarize-custom` & `POST /api/documents/compare`
+Executes structured document intelligence workflows (`executive`, `checklist`, `risks`, `takeaways`) and cross-policy comparison.
+
+#### `POST /api/simulator/probe`
+Executes a live PostgreSQL RLS & department-boundary probe under the non-superuser `raghub_app` role.
+
+#### `GET /api/openapi.json` & `GET /metrics`
+Serves the machine-readable OpenAPI 3.0.3 JSON specification and Prometheus text metrics exposition format (protected by `observability:read`).
 
 ---
 
 ### 7.4 Compliance & Audit Telemetry
 
 #### `GET /api/audit`
-Returns tenant audit events in chronological order.
-- **Query Parameters:** `?limit=100&action=QUERY_RAG`
+Returns tenant audit events in chronological order (`audit_events` hash-chained ledger).
+- **Query Parameters:** `?limit=60&offset=0&action=rag.query`
 - **Response (200 OK):**
   ```json
   [
     {
-      "id": "audit-uuid",
-      "action": "QUERY_RAG",
+      "id": "42",
+      "actorId": "user-uuid",
+      "action": "rag.query",
       "entityType": "department",
       "entityId": "dept-uuid",
+      "cryptoHash": "9f83c60517b4a02b...",
       "metadata": {
         "searchMode": "hybrid",
-        "citationCount": 2,
-        "latencyMs": 118
+        "results": 2
       },
       "createdAt": "2026-09-29T08:00:00.000Z"
     }
   ]
   ```
 
-#### `GET /api/audit/export`
-Generates a downloadable cryptographic JSON/CSV snapshot for SOC 2 Type II compliance auditors.
+#### `POST /api/audit/verify` & `GET /api/audit/export`
+Recomputes the entire SHA-256 hash chain across `audit_events` plus a binary Merkle root (`UNCOMPROMISED` vs `TAMPER_DETECTED`) and exports compliance snapshots.
 
 ---
 
@@ -436,9 +448,8 @@ During our comprehensive industry-standard security audit, 4 potential attack ve
 
 ### Vulnerability 3: Stale JWT Session Claims
 - **Severity:** Medium (CWE-384: Session Fixation / Stale Privilege Elevation)
-- **Root Cause:** `/api/me` previously reflected static claims embedded in the JWT token without re-validating the live database state.
-- **Exploit Scenario:** If an administrator demoted or revoked an employee's department access, the user could retain access until token expiration.
-- **Remediation:** Updated `/api/me` to execute a live query against `users` and `department_memberships`, verifying `approval_status = 'approved'` and refreshing live department assignments on every page refresh.
+- **Root Cause:** Static JWT claims could remain valid until token expiration after role demotion, department removal, or account suspension.
+- **Remediation:** Updated `authenticate()` middleware (`apps/api/src/auth.ts`) and `/api/me` to re-validate live `users.approval_status`, `tenants.approval_status`, live `role`, and active `department_memberships` on every authenticated API call.
 
 ### Vulnerability 4: Registration Email Collision & Duplicate Entry Handling
 - **Severity:** Low (CWE-362 / Race Condition in User Registration)
