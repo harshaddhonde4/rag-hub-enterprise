@@ -25,7 +25,8 @@ import {
   Moon,
   Copy,
   Terminal,
-  X
+  X,
+  LogOut
 } from 'lucide-react';
 
 import { apiRequest } from './lib/api';
@@ -38,6 +39,7 @@ export function PublicHeader({
   setActivePage,
   onOpenAuth: _onOpenAuth,
   onOpenWorkspace,
+  onSignOut,
   isAuthenticated,
   userEmail,
   theme,
@@ -47,6 +49,7 @@ export function PublicHeader({
   setActivePage: (page: 'platform' | 'solutions' | 'security' | 'pricing' | 'contact' | 'docs' | 'auth') => void;
   onOpenAuth: () => void;
   onOpenWorkspace: () => void;
+  onSignOut?: () => void;
   isAuthenticated: boolean;
   userEmail?: string;
   theme?: 'dark' | 'light';
@@ -113,14 +116,32 @@ export function PublicHeader({
 
           <div className="mobile-drawer-actions">
             {isAuthenticated ? (
-              <button
-                type="button"
-                className="btn-emerald-solid full-width"
-                onClick={() => { onOpenWorkspace(); setMobileMenuOpen(false); }}
-              >
-                <span>Enter Workspace</span>
-                <ArrowRight size={14} />
-              </button>
+              <>
+                <button
+                  type="button"
+                  className="btn-emerald-solid full-width"
+                  onClick={() => {
+                    onOpenWorkspace();
+                    setMobileMenuOpen(false);
+                  }}
+                >
+                  <span>Enter Workspace</span>
+                  <ArrowRight size={14} />
+                </button>
+                {onSignOut && (
+                  <button
+                    type="button"
+                    className="btn-ghost-drawer full-width"
+                    onClick={() => {
+                      onSignOut();
+                      setMobileMenuOpen(false);
+                    }}
+                  >
+                    <LogOut size={14} />
+                    <span>Sign Out</span>
+                  </button>
+                )}
+              </>
             ) : (
               <div className="mobile-drawer-btn-grid">
                 <button
@@ -166,6 +187,12 @@ export function PublicHeader({
                 <span>Enter Workspace</span>
                 <ArrowRight size={14} />
               </button>
+              {onSignOut && (
+                <button type="button" className="btn-ghost-nav" onClick={onSignOut} title="Sign Out">
+                  <LogOut size={14} />
+                  <span>Sign Out</span>
+                </button>
+              )}
             </div>
           ) : (
             <div className="guest-nav-actions">

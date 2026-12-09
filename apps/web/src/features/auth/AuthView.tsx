@@ -8,9 +8,10 @@ interface AuthViewProps {
   onCancel?: () => void;
   theme?: 'dark' | 'light';
   toggleTheme?: () => void;
+  initialNotice?: { type: 'error' | 'success'; text: string } | null;
 }
 
-export function AuthView({ onLogin, onCancel, theme, toggleTheme }: AuthViewProps) {
+export function AuthView({ onLogin, onCancel, theme, toggleTheme, initialNotice }: AuthViewProps) {
   const [mode, setMode] = useState<'login' | 'company' | 'user' | 'platform'>('login');
   const [values, setValues] = useState<Record<string, string>>({
     email: '',
@@ -24,7 +25,10 @@ export function AuthView({ onLogin, onCancel, theme, toggleTheme }: AuthViewProp
   const [loadingDepts, setLoadingDepts] = useState(false);
   const [deptLookupError, setDeptLookupError] = useState<string | null>(null);
   const [notice, setNotice] = useState<{ type: 'error' | 'success'; text: string } | null>(null);
+  const [dismissedInitialNotice, setDismissedInitialNotice] = useState<AuthViewProps['initialNotice']>(null);
   const [submitting, setSubmitting] = useState(false);
+
+  const activeNotice = notice ?? (initialNotice && initialNotice !== dismissedInitialNotice ? initialNotice : null);
 
   const setField = (key: string) => (event: ChangeEvent<HTMLInputElement | HTMLSelectElement>) => {
     const val = event.target.value;
@@ -46,6 +50,7 @@ export function AuthView({ onLogin, onCancel, theme, toggleTheme }: AuthViewProp
   const switchMode = (nextMode: 'login' | 'company' | 'user' | 'platform') => {
     setMode(nextMode);
     setNotice(null);
+    setDismissedInitialNotice(initialNotice ?? null);
     setShowPassword(false);
     setValues(curr => ({
       ...curr,
@@ -154,6 +159,7 @@ export function AuthView({ onLogin, onCancel, theme, toggleTheme }: AuthViewProp
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
     setNotice(null);
+    setDismissedInitialNotice(initialNotice ?? null);
     setSubmitting(true);
     try {
       if (mode === 'login') {
@@ -554,10 +560,10 @@ export function AuthView({ onLogin, onCancel, theme, toggleTheme }: AuthViewProp
             <small className="help-text">Standard enterprise security requires at least 8 characters.</small>
           </div>
 
-          {notice && (
-            <div className={`status-banner ${notice.type}`} role="alert">
-              {notice.type === 'error' ? <AlertCircle size={16} /> : <CheckCircle2 size={16} />}
-              <span>{notice.text}</span>
+          {activeNotice && (
+            <div className={`status-banner ${activeNotice.type}`} role="alert">
+              {activeNotice.type === 'error' ? <AlertCircle size={16} /> : <CheckCircle2 size={16} />}
+              <span>{activeNotice.text}</span>
             </div>
           )}
 

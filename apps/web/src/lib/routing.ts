@@ -20,6 +20,7 @@ export interface RouteTarget {
   publicSubSection: string | null;
   activeTab: WorkspaceTabKey;
   normalizedWorkspaceUrl?: string;
+  normalizedPublicUrl?: string;
 }
 
 export function resolveLocationState(
@@ -58,7 +59,8 @@ export function resolveLocationState(
       viewMode: 'public',
       publicPage: 'auth',
       publicSubSection: null,
-      activeTab: currentTab
+      activeTab: currentTab,
+      normalizedPublicUrl: location.pathname === '/auth' && !location.hash && !location.search ? undefined : '/auth'
     };
   }
 
@@ -76,7 +78,8 @@ export function resolveLocationState(
       viewMode: 'public',
       publicPage: 'auth',
       publicSubSection: null,
-      activeTab: currentTab
+      activeTab: currentTab,
+      normalizedPublicUrl: location.pathname === '/auth' && !location.hash && !location.search ? undefined : '/auth'
     };
   }
 

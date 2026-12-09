@@ -12,7 +12,7 @@ import { AuthView } from '../src/features/auth/AuthView';
 import { DocumentsTab } from '../src/features/documents/DocumentsTab';
 import { ObservabilityTab } from '../src/features/observability/ObservabilityTab';
 import { PlatformTab } from '../src/features/platform/PlatformTab';
-import { ContactPage } from '../src/public-pages';
+import { ContactPage, PublicHeader } from '../src/public-pages';
 
 describe('Web Export & CSV Formula-Injection Protection', () => {
   it('should neutralize dangerous formula prefixes in CSV export', () => {
@@ -251,6 +251,17 @@ describe('SPA Routing & Admin Navigation Stability', () => {
     const unauthWorkspace = resolveLocationState({ pathname: '/auth', hash: '#tab-approvals', search: '' }, false);
     assert.equal(unauthWorkspace.viewMode, 'public');
     assert.equal(unauthWorkspace.publicPage, 'auth');
+    assert.equal(unauthWorkspace.normalizedPublicUrl, '/auth');
+
+    const unauthDirectWorkspace = resolveLocationState({ pathname: '/workspace', hash: '', search: '' }, false);
+    assert.equal(unauthDirectWorkspace.viewMode, 'public');
+    assert.equal(unauthDirectWorkspace.publicPage, 'auth');
+    assert.equal(unauthDirectWorkspace.normalizedPublicUrl, '/auth');
+
+    const cleanAuth = resolveLocationState({ pathname: '/auth', hash: '', search: '' }, false);
+    assert.equal(cleanAuth.viewMode, 'public');
+    assert.equal(cleanAuth.publicPage, 'auth');
+    assert.equal(cleanAuth.normalizedPublicUrl, undefined);
   });
 
   it('should attach HTTP status codes to apiRequest errors so non-401 errors do not log out admins', async () => {
@@ -271,6 +282,34 @@ describe('SPA Routing & Admin Navigation Stability', () => {
       assert.match(caught?.message || '', /Temporary upstream error/);
     } finally {
       globalThis.fetch = origFetch;
+    }
+  });
+
+  it('should dispatch raghub:unauthorized on authenticated 401 errors outside /auth routes', async () => {
+    const origFetch = globalThis.fetch;
+    const origWindow = (globalThis as any).window;
+    const dispatched: string[] = [];
+    try {
+      (globalThis as any).window = {
+        dispatchEvent: (event: Event) => {
+          dispatched.push(event.type);
+          return true;
+        }
+      };
+      globalThis.fetch = async () =>
+        new Response(JSON.stringify({ error: 'Token expired' }), {
+          status: 401,
+          headers: { 'Content-Type': 'application/json' }
+        });
+
+      await assert.rejects(() => apiRequest('/auth/login', 'some-token', { method: 'POST', body: '{}' }), /Token expired/);
+      assert.equal(dispatched.length, 0);
+
+      await assert.rejects(() => apiRequest('/me', 'expired-token'), /Token expired/);
+      assert.deepEqual(dispatched, ['raghub:unauthorized']);
+    } finally {
+      globalThis.fetch = origFetch;
+      (globalThis as any).window = origWindow;
     }
   });
 
@@ -386,5 +425,50 @@ describe('SPA Routing & Admin Navigation Stability', () => {
       method: 'DELETE'
     });
     assert.equal(deleted.success, true);
+  });
+
+  it('should render Sign Out controls on PublicHeader when authenticated and display logout/expiry notice on AuthView', () => {
+    const signedOutHtml = renderToStaticMarkup(
+      React.createElement(AuthView, {
+        onLogin: () => {},
+        initialNotice: { type: 'success', text: 'You have been signed out safely.' }
+      })
+    );
+    assert.match(signedOutHtml, /You have been signed out safely\./);
+    assert.match(signedOutHtml, /Sign In/);
+
+    const expiredHtml = renderToStaticMarkup(
+      React.createElement(AuthView, {
+        onLogin: () => {},
+        initialNotice: { type: 'error', text: 'Your session has expired or is invalid. Please sign in again.' }
+      })
+    );
+    assert.match(expiredHtml, /Your session has expired or is invalid\. Please sign in again\./);
+
+    const headerAuthHtml = renderToStaticMarkup(
+      React.createElement(PublicHeader, {
+        activePage: 'platform',
+        setActivePage: () => {},
+        onOpenAuth: () => {},
+        onOpenWorkspace: () => {},
+        onSignOut: () => {},
+        isAuthenticated: true,
+        userEmail: 'admin@acme.demo'
+      })
+    );
+    assert.match(headerAuthHtml, /Enter Workspace/);
+    assert.match(headerAuthHtml, /Sign Out/);
+
+    const headerGuestHtml = renderToStaticMarkup(
+      React.createElement(PublicHeader, {
+        activePage: 'platform',
+        setActivePage: () => {},
+        onOpenAuth: () => {},
+        onOpenWorkspace: () => {},
+        isAuthenticated: false
+      })
+    );
+    assert.doesNotMatch(headerGuestHtml, /Sign Out/);
+    assert.match(headerGuestHtml, /Sign In/);
   });
 });

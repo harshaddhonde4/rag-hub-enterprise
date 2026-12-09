@@ -89,6 +89,7 @@ export function App() {
   );
 
   const [legalModalOpen, setLegalModalOpen] = useState<'privacy' | 'terms' | 'sovereignty' | null>(null);
+  const [authNotice, setAuthNotice] = useState<{ type: 'error' | 'success'; text: string } | null>(null);
   const [theme, setTheme] = useState<'dark' | 'light'>(() => {
     try {
       const params = new URLSearchParams(window.location.search);
@@ -289,9 +290,12 @@ export function App() {
           if (next.normalizedWorkspaceUrl) {
             syncBrowserUrl(next.normalizedWorkspaceUrl, true);
           }
+        } else if (next.normalizedPublicUrl) {
+          syncBrowserUrl(next.normalizedPublicUrl, true);
         }
       } catch {}
     };
+    handleUrlChange();
     window.addEventListener('hashchange', handleUrlChange);
     window.addEventListener('popstate', handleUrlChange);
     return () => {
@@ -301,6 +305,7 @@ export function App() {
   }, []);
 
   const handleSetPublicPage = useCallback((page: PublicPageKey, subSection?: string) => {
+    setAuthNotice(null);
     setViewMode('public');
     setPublicPage(page);
     setPublicSubSection(subSection || null);
@@ -320,6 +325,7 @@ export function App() {
   }, []);
 
   const handleLoginSuccess = (newToken: string) => {
+    setAuthNotice(null);
     localStorage.setItem('raghub-token', newToken);
     setToken(newToken);
     setSandboxMode(newToken.startsWith('sandbox_') || isExplicitSandboxActive());
@@ -332,7 +338,11 @@ export function App() {
     switchTab(targetTab);
   };
 
-  const signOut = useCallback(() => {
+  const signOut = useCallback((reasonNotice?: { type: 'error' | 'success'; text: string }) => {
+    const resolvedNotice =
+      reasonNotice && typeof reasonNotice === 'object' && 'text' in reasonNotice && typeof reasonNotice.text === 'string' && !('nativeEvent' in reasonNotice)
+        ? reasonNotice
+        : { type: 'success' as const, text: 'You have been signed out safely.' };
     localStorage.removeItem('raghub-token');
     disableExplicitSandbox();
     setSandboxMode(false);
@@ -343,27 +353,109 @@ export function App() {
     setSelectedDeptId('');
     setUploadDeptId('');
     setDocuments([]);
+    setDocSearch('');
+    setDocClassificationFilter('all');
     setDashboard(undefined);
     setAnalyticsData(null);
     setAuditLogs([]);
+    setAuditSearch('');
+    setAuditActionFilter('ALL');
     setAuditVerifyResult(null);
     setProbeResult(null);
+    setSelectedDocRefs(null);
+    setBriefingDoc(null);
+    setNotice(null);
+    setConfirmState({ open: false, title: '', message: '', onConfirm: () => {} });
     setApiKeys([]);
     setWebhooks([]);
+    setNewKeyModal(false);
+    setNewKeyName('');
+    setNewKeySecretModal(null);
+    setNewWebhookModal(false);
+    setNewWebhookName('');
+    setNewWebhookUrl('');
+    setWebhookTestMessage(null);
+    setPlaygroundResult(null);
+    setPlaygroundLatency(null);
     setTelemetry(null);
     setDiagnosticsResults(null);
+    setDiagnosticsTimestamp(null);
+    setQuestion('');
+    setChatHistory([]);
+    setQuickToolsOpen(false);
+    setSelectedToolDocId('');
+    setSelectedToolDocId2('');
+    setAdHocText('');
+    setQuickResult(null);
     setPendingUsers([]);
     setPendingDepartments([]);
     setCompanyUsers([]);
+    setUserSearch('');
+    setUserRoleFilter('ALL');
+    setDepartmentCatalog([]);
+    setEditingUser(null);
+    setEditUserDepts([]);
     setPlatformCompanies([]);
     setPlatformInquiries([]);
-    setChatHistory([]);
+    setInquiryFilter('all');
+    setInquirySearch('');
+    setNewDeptName('');
+    setUploadFile(null);
+    setMobileMenuOpen(false);
+    setLegalModalOpen(null);
     setActiveTab('chat');
     setViewMode('public');
-    setPublicPage('platform');
+    setPublicPage('auth');
     setPublicSubSection(null);
-    syncBrowserUrl('/platform');
+    setAuthNotice(resolvedNotice);
+    const alreadyOnAuth =
+      typeof window !== 'undefined' && window.location.pathname === '/auth' && !window.location.hash && !window.location.search;
+    syncBrowserUrl('/auth', alreadyOnAuth);
+    try {
+      if (typeof window.scrollTo === 'function') {
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      }
+    } catch {}
   }, []);
+
+  useEffect(() => {
+    const handleUnauthorized = (event: Event) => {
+      const detail = (event as CustomEvent<{ message?: string }>).detail;
+      signOut({
+        type: 'error',
+        text: detail?.message || 'Your session has expired or is invalid. Please sign in again.'
+      });
+    };
+    window.addEventListener('raghub:unauthorized', handleUnauthorized);
+    return () => window.removeEventListener('raghub:unauthorized', handleUnauthorized);
+  }, [signOut]);
+
+  useEffect(() => {
+    const handleStorageChange = (event: StorageEvent) => {
+      if (event.key !== null && event.key !== 'raghub-token') return;
+      const nextToken = localStorage.getItem('raghub-token') || '';
+      if (!nextToken) {
+        signOut({ type: 'error', text: 'Your session was signed out from another tab. Please sign in again.' });
+      } else if (nextToken !== token) {
+        setAuthNotice(null);
+        setToken(nextToken);
+        setSandboxMode(nextToken.startsWith('sandbox_') || isExplicitSandboxActive());
+      }
+    };
+    window.addEventListener('storage', handleStorageChange);
+    return () => window.removeEventListener('storage', handleStorageChange);
+  }, [signOut, token]);
+
+  useEffect(() => {
+    if (!mobileMenuOpen) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setMobileMenuOpen(false);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [mobileMenuOpen]);
 
   const openConfirm = (title: string, message: string, onConfirm: () => void, confirmLabel = 'Confirm') => {
     setConfirmState({ open: true, title, message, confirmLabel, onConfirm });
@@ -443,7 +535,7 @@ export function App() {
       console.error('Refresh error:', err);
       const status = (err as Error & { status?: number }).status;
       if (status === 401) {
-        signOut();
+        signOut({ type: 'error', text: 'Your session has expired or is invalid. Please sign in again.' });
       } else {
         setNotice({ type: 'error', message: (err as Error).message || 'Failed to synchronize workspace data.' });
       }
@@ -1017,6 +1109,7 @@ export function App() {
           }}
           isAuthenticated={!!token}
           userEmail={me?.email}
+          onSignOut={() => signOut()}
           theme={theme}
           toggleTheme={toggleTheme}
         />
@@ -1039,7 +1132,13 @@ export function App() {
           {publicPage === 'contact' && <ContactPage onOpenAuth={() => handleSetPublicPage('auth')} />}
           {publicPage === 'auth' && (
             <div className="auth-public-container">
-              <AuthView onLogin={handleLoginSuccess} onCancel={() => handleSetPublicPage('platform')} theme={theme} toggleTheme={toggleTheme} />
+              <AuthView
+                onLogin={handleLoginSuccess}
+                onCancel={() => handleSetPublicPage('platform')}
+                initialNotice={authNotice}
+                theme={theme}
+                toggleTheme={toggleTheme}
+              />
             </div>
           )}
         </main>
@@ -1062,7 +1161,13 @@ export function App() {
           toggleTheme={toggleTheme}
         />
         <main className="auth-public-container">
-          <AuthView onLogin={handleLoginSuccess} onCancel={() => handleSetPublicPage('platform')} theme={theme} toggleTheme={toggleTheme} />
+          <AuthView
+            onLogin={handleLoginSuccess}
+            onCancel={() => handleSetPublicPage('platform')}
+            initialNotice={authNotice}
+            theme={theme}
+            toggleTheme={toggleTheme}
+          />
         </main>
         <PublicFooter setActivePage={handleSetPublicPage} onOpenLegalModal={type => setLegalModalOpen(type)} />
         <LegalModal activeModal={legalModalOpen} onClose={() => setLegalModalOpen(null)} onSelectModal={t => setLegalModalOpen(t)} />
@@ -1086,10 +1191,17 @@ export function App() {
             className="btn-icon"
             onClick={() => handleSetPublicPage('platform')}
             title="Public Site & Docs"
+            aria-label="Public Site & Docs"
           >
             <Globe size={18} />
           </button>
-          <button type="button" className="btn-icon" onClick={signOut} title="Sign Out">
+          <button
+            type="button"
+            className="btn-icon"
+            onClick={() => signOut()}
+            title="Sign Out"
+            aria-label="Sign Out"
+          >
             <LogOut size={18} />
           </button>
         </div>
@@ -1257,7 +1369,13 @@ export function App() {
                 : `Member · ${currentDept?.name || 'Isolated'}`}
             </span>
           </div>
-          <button type="button" className="btn-icon" onClick={signOut} title="Sign Out">
+          <button
+            type="button"
+            className="btn-icon"
+            onClick={() => signOut()}
+            title="Sign Out"
+            aria-label="Sign Out"
+          >
             <LogOut size={16} />
           </button>
         </div>
@@ -1269,7 +1387,7 @@ export function App() {
             <span>
               <strong>Offline Demo Sandbox Active:</strong> Using local browser simulation data. Actions do not persist to PostgreSQL.
             </span>
-            <button type="button" className="btn-outline sm" onClick={signOut}>
+            <button type="button" className="btn-outline sm" onClick={() => signOut()}>
               Exit Sandbox
             </button>
           </div>
@@ -1334,6 +1452,11 @@ export function App() {
             <button type="button" className="btn-outline" onClick={refreshData} title="Synchronize Data">
               <RefreshCw size={15} />
               <span>Sync</span>
+            </button>
+
+            <button type="button" className="btn-outline" onClick={() => signOut()} title="Sign Out to Login Page">
+              <LogOut size={15} />
+              <span>Sign Out</span>
             </button>
           </div>
         </header>

@@ -37,6 +37,22 @@ export function disableExplicitSandbox(): void {
   } catch {}
 }
 
+function notifyIfUnauthorized(status: number, token?: string, message?: string): void {
+  if (
+    status === 401 &&
+    token &&
+    typeof window !== 'undefined' &&
+    typeof window.dispatchEvent === 'function' &&
+    typeof CustomEvent === 'function'
+  ) {
+    window.dispatchEvent(
+      new CustomEvent('raghub:unauthorized', {
+        detail: { message: message || 'Your session has expired or is invalid. Please sign in again.' }
+      })
+    );
+  }
+}
+
 export async function apiRequest<T = any>(path: string, token?: string, options?: RequestInit): Promise<T> {
   const normalizedPath = path.startsWith('/api') ? path.replace(/^\/api/, '') : path;
 
@@ -57,6 +73,9 @@ export async function apiRequest<T = any>(path: string, token?: string, options?
 
   const body = await response.json().catch(() => ({ error: 'Non-JSON server response' }));
   if (!response.ok) {
+    if (!normalizedPath.startsWith('/auth/')) {
+      notifyIfUnauthorized(response.status, token, body.error);
+    }
     const err = new Error(body.error || `Request failed (${response.status}).`) as Error & { status?: number };
     err.status = response.status;
     throw err;
@@ -98,6 +117,11 @@ export async function uploadDocumentRequest(
     body: formData
   });
   const data = await res.json().catch(() => ({ error: 'Upload failed' }));
-  if (!res.ok) throw new Error(data.error || 'Upload failed');
+  if (!res.ok) {
+    notifyIfUnauthorized(res.status, token, data.error);
+    const err = new Error(data.error || 'Upload failed') as Error & { status?: number };
+    err.status = res.status;
+    throw err;
+  }
   return data;
 }
