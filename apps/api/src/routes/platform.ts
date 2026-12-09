@@ -127,8 +127,10 @@ platformRouter.get('/platform/companies', authenticate, requirePlatformAdmin, as
       SELECT t.id, t.name, t.slug, t.approval_status AS "approvalStatus", t.created_at AS "createdAt",
         (SELECT count(*) FROM users u WHERE u.tenant_id = t.id)::int AS "userCount",
         (SELECT count(*) FROM departments d WHERE d.tenant_id = t.id)::int AS "departmentCount",
-        (SELECT count(*) FROM documents doc WHERE doc.tenant_id = t.id)::int AS "documentCount"
-      FROM tenants t ORDER BY t.created_at DESC
+        COALESCE(dc.document_count, 0)::int AS "documentCount"
+      FROM tenants t
+      LEFT JOIN get_platform_document_counts() dc ON dc.tenant_id = t.id
+      ORDER BY t.created_at DESC
     `);
     res.json(companies.rows);
   } catch (error) {

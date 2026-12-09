@@ -11,6 +11,8 @@ import { AuditTab } from '../src/features/audit/AuditTab';
 import { AuthView } from '../src/features/auth/AuthView';
 import { DocumentsTab } from '../src/features/documents/DocumentsTab';
 import { ObservabilityTab } from '../src/features/observability/ObservabilityTab';
+import { PlatformTab } from '../src/features/platform/PlatformTab';
+import { ContactPage } from '../src/public-pages';
 
 describe('Web Export & CSV Formula-Injection Protection', () => {
   it('should neutralize dangerous formula prefixes in CSV export', () => {
@@ -303,5 +305,86 @@ describe('SPA Routing & Admin Navigation Stability', () => {
         }),
       /Invalid platform credentials/
     );
+  });
+
+  it('should keep ContactPage inquiries, PlatformTab notes/badges, and sandbox platform dashboard in sync', () => {
+    const contactHtml = renderToStaticMarkup(React.createElement(ContactPage, { onOpenAuth: () => {} }));
+    assert.match(contactHtml, /minLength="10"|minlength="10"/);
+    assert.match(contactHtml, /Minimum 10 characters/);
+
+    const submitted = handleSandboxApi('/contact', undefined, {
+      method: 'POST',
+      body: JSON.stringify({
+        name: 'Priya Nair',
+        email: 'priya@nova-health.io',
+        company: 'Nova Health Systems',
+        companySize: '1000-5000',
+        department: 'Legal & Compliance',
+        message: 'Need isolated HIPAA and GDPR compliant RAG workspace for legal compliance.'
+      })
+    });
+    assert.equal(submitted.success, true);
+
+    const listAfterCreate = handleSandboxApi('/platform/inquiries', 'sandbox_platform_admin') as Array<{
+      id: string;
+      status: string;
+      adminNotes?: string | null;
+      company: string;
+    }>;
+    assert.ok(listAfterCreate.some(i => i.id === submitted.inquiryId && i.company === 'Nova Health Systems'));
+
+    const updated = handleSandboxApi(`/platform/inquiries/${submitted.inquiryId}`, 'sandbox_platform_admin', {
+      method: 'PATCH',
+      body: JSON.stringify({ status: 'in_review', adminNotes: 'Assigned to Lead Architect' })
+    });
+    assert.equal(updated.inquiry.status, 'in_review');
+    assert.equal(updated.inquiry.adminNotes, 'Assigned to Lead Architect');
+
+    const platformDash = handleSandboxApi('/dashboard', 'sandbox_platform_admin') as {
+      tenantCount: number;
+      userCount: number;
+      documentCount: number;
+    };
+    assert.ok(platformDash.tenantCount >= 2);
+    assert.ok(platformDash.userCount >= 7);
+    assert.ok(platformDash.documentCount >= 7);
+
+    const platformHtml = renderToStaticMarkup(
+      React.createElement(PlatformTab, {
+        dashboard: platformDash,
+        platformCompanies: [
+          {
+            id: 'c1',
+            name: 'Pending Co',
+            slug: 'pending-co',
+            approvalStatus: 'rejected',
+            createdAt: '2026-12-01T00:00:00Z',
+            userCount: 1,
+            departmentCount: 1,
+            documentCount: 0
+          }
+        ],
+        platformInquiries: listAfterCreate as any,
+        filteredInquiries: listAfterCreate as any,
+        newInquiriesCount: 1,
+        inquirySearch: '',
+        setInquirySearch: () => {},
+        inquiryFilter: 'all',
+        setInquiryFilter: () => {},
+        onApproveAction: () => {},
+        onUpdateInquiryStatus: () => {},
+        onDeleteInquiry: () => {},
+        onRefresh: () => {}
+      })
+    );
+    assert.match(platformHtml, /platform-metrics-grid-4/);
+    assert.match(platformHtml, /Refresh Data/);
+    assert.match(platformHtml, /Rejected/);
+    assert.match(platformHtml, /Assigned to Lead Architect/);
+
+    const deleted = handleSandboxApi(`/platform/inquiries/${submitted.inquiryId}`, 'sandbox_platform_admin', {
+      method: 'DELETE'
+    });
+    assert.equal(deleted.success, true);
   });
 });

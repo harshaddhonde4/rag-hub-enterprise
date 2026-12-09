@@ -460,4 +460,93 @@ describe('PostgreSQL Kernel RLS, HTTP Auth/RBAC, & Audit Chain Integration', () 
     });
     assert.equal(crossTenantQuery.status, 403);
   });
+
+  it('should sync public contact inquiries and aggregate platform dashboard metrics across RLS tenants', async () => {
+    const marker = crypto.randomUUID().slice(0, 8);
+    const contactRes = await fetch(`${baseUrl}/contact`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: `Integration Evaluator ${marker}`,
+        email: `lead-${marker}@enterprise.demo`,
+        company: `Enterprise Co ${marker}`,
+        companySize: '1000-5000',
+        department: 'Legal & Compliance',
+        message: 'Testing end-to-end sync between public contact portal and platform inquiries dashboard.'
+      })
+    });
+    assert.equal(contactRes.status, 200);
+    const contactBody = (await contactRes.json()) as { success: boolean; inquiryId: string };
+    assert.equal(contactBody.success, true);
+    assert.ok(contactBody.inquiryId);
+
+    const platformLoginRes = await fetch(`${baseUrl}/auth/platform/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'platform@raghub.demo', password: 'platform-password' })
+    });
+    assert.equal(platformLoginRes.status, 200);
+    const platformAuth = (await platformLoginRes.json()) as { token: string };
+
+    // Ensure at least 1 doc exists under Acme to verify platform doc aggregation beats FORCE RLS 0-count bug
+    const adminLogin = await login('admin@acme.demo');
+    const docForm = new FormData();
+    docForm.append('departmentId', OPS_DEPT_ID);
+    docForm.append('classification', 'internal');
+    docForm.append('file', new Blob([`# Platform Metric Doc ${marker}\nVerified content.`], { type: 'text/markdown' }), `pm-${marker}.md`);
+    const upRes = await fetch(`${baseUrl}/documents/upload`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${adminLogin.data.token}` },
+      body: docForm
+    });
+    assert.equal(upRes.status, 201);
+    const uploadedDoc = (await upRes.json()) as { id: string };
+
+    try {
+      const dashRes = await fetch(`${baseUrl}/dashboard`, {
+        headers: { Authorization: `Bearer ${platformAuth.token}` }
+      });
+      assert.equal(dashRes.status, 200);
+      const dash = (await dashRes.json()) as { tenantCount: number; userCount: number; documentCount: number };
+      assert.ok(dash.tenantCount >= 2);
+      assert.ok(dash.userCount >= 5);
+      assert.ok(dash.documentCount >= 1, `Expected platform documentCount >= 1, got ${dash.documentCount}`);
+
+      const companiesRes = await fetch(`${baseUrl}/platform/companies`, {
+        headers: { Authorization: `Bearer ${platformAuth.token}` }
+      });
+      assert.equal(companiesRes.status, 200);
+      const companies = (await companiesRes.json()) as Array<{ slug: string; documentCount: number }>;
+      const acme = companies.find(c => c.slug === 'acme');
+      assert.ok(acme && acme.documentCount >= 1, 'Expected Acme documentCount >= 1 in platform companies table');
+
+      const inquiriesRes = await fetch(`${baseUrl}/platform/inquiries`, {
+        headers: { Authorization: `Bearer ${platformAuth.token}` }
+      });
+      assert.equal(inquiriesRes.status, 200);
+      const inquiries = (await inquiriesRes.json()) as Array<{ id: string; status: string; adminNotes?: string | null }>;
+      const matched = inquiries.find(i => i.id === contactBody.inquiryId);
+      assert.ok(matched, 'Contact inquiry should appear in platform inquiries');
+      assert.equal(matched.status, 'new');
+
+      const patchRes = await fetch(`${baseUrl}/platform/inquiries/${contactBody.inquiryId}`, {
+        method: 'PATCH',
+        headers: { Authorization: `Bearer ${platformAuth.token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ status: 'in_review', adminNotes: 'Scheduled VPC briefing with CTO.' })
+      });
+      assert.equal(patchRes.status, 200);
+      const patched = (await patchRes.json()) as { inquiry: { status: string; adminNotes: string } };
+      assert.equal(patched.inquiry.status, 'in_review');
+      assert.equal(patched.inquiry.adminNotes, 'Scheduled VPC briefing with CTO.');
+    } finally {
+      await fetch(`${baseUrl}/documents/${uploadedDoc.id}`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${adminLogin.data.token}` }
+      });
+      await fetch(`${baseUrl}/platform/inquiries/${contactBody.inquiryId}`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${platformAuth.token}` }
+      });
+    }
+  });
 });

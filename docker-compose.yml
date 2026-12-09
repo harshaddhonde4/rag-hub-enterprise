@@ -31,6 +31,8 @@ services:
         target: /docker-entrypoint-initdb.d/008_developer_and_system.sql
       - source: sdlc_hardening
         target: /docker-entrypoint-initdb.d/009_sdlc_rls_and_audit_hardening.sql
+      - source: platform_metrics_fn
+        target: /docker-entrypoint-initdb.d/010_platform_metrics_fn.sql
   api:
     build:
       context: .
@@ -90,3 +92,5 @@ configs:
     file: ./apps/api/sql/008_developer_and_system.sql
   sdlc_hardening:
     file: ./apps/api/sql/009_sdlc_rls_and_audit_hardening.sql
+  platform_metrics_fn:
+    file: ./apps/api/sql/010_platform_metrics_fn.sql

@@ -380,7 +380,10 @@ export function App() {
         const [companies, stats, inquiries] = await Promise.all([
           apiRequest<PlatformCompany[]>('/platform/companies', token),
           apiRequest('/dashboard', token),
-          apiRequest<ContactInquiry[]>('/platform/inquiries', token).catch(() => [])
+          apiRequest<ContactInquiry[]>('/platform/inquiries', token).catch(inqErr => {
+            setNotice({ type: 'error', message: `Unable to load sales inquiries: ${(inqErr as Error).message}` });
+            return [] as ContactInquiry[];
+          })
         ]);
         setPlatformCompanies(companies);
         setDashboard(stats);
@@ -951,14 +954,23 @@ export function App() {
 
   async function handleUpdateInquiryStatus(id: string, status: ContactInquiry['status'], adminNotes?: string) {
     try {
-      await apiRequest(`/platform/inquiries/${id}`, token, {
+      const res = await apiRequest<{ success: boolean; inquiry?: ContactInquiry }>(`/platform/inquiries/${id}`, token, {
         method: 'PATCH',
-        body: JSON.stringify({ status, adminNotes })
+        body: JSON.stringify({ status, ...(adminNotes !== undefined ? { adminNotes } : {}) })
       });
       setPlatformInquiries(prev =>
-        prev.map(inq => (inq.id === id ? { ...inq, status, ...(adminNotes !== undefined ? { adminNotes } : {}) } : inq))
+        prev.map(inq =>
+          inq.id === id
+            ? res?.inquiry
+              ? res.inquiry
+              : { ...inq, status, ...(adminNotes !== undefined ? { adminNotes } : {}), updatedAt: new Date().toISOString() }
+            : inq
+        )
       );
-      setNotice({ type: 'success', message: `Inquiry status updated to ${status.replace('_', ' ')}.` });
+      setNotice({
+        type: 'success',
+        message: adminNotes !== undefined ? 'Architect note and inquiry record saved.' : `Inquiry status updated to ${status.replace('_', ' ')}.`
+      });
     } catch (err) {
       setNotice({ type: 'error', message: (err as Error).message || 'Failed to update inquiry.' });
     }
@@ -1623,6 +1635,7 @@ export function App() {
                 onApproveAction={handleApproveAction}
                 onUpdateInquiryStatus={handleUpdateInquiryStatus}
                 onDeleteInquiry={handleDeleteInquiry}
+                onRefresh={() => void refreshData()}
               />
             )}
           </>

@@ -8,12 +8,15 @@ auditRouter.get('/dashboard', authenticate, async (req, res, next) => {
   try {
     if (req.session!.platformAdmin) {
       const tenants = await pool.query<{ count: string }>('SELECT count(*)::text AS count FROM tenants');
-      const docs = await pool.query<{ count: string }>('SELECT count(*)::text AS count FROM documents');
+      const docs = await pool.query<{ count: number }>(
+        'SELECT COALESCE(sum(document_count), 0)::int AS count FROM get_platform_document_counts()'
+      );
       const users = await pool.query<{ count: string }>('SELECT count(*)::text AS count FROM users');
+      const docTotal = Number(docs.rows[0]?.count || 0);
       return res.json({
-        documentCount: Number(docs.rows[0]?.count || 0),
+        documentCount: docTotal,
         chunkCount: 0,
-        readyCount: Number(docs.rows[0]?.count || 0),
+        readyCount: docTotal,
         tenantCount: Number(tenants.rows[0]?.count || 0),
         userCount: Number(users.rows[0]?.count || 0),
         recent: []

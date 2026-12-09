@@ -1,5 +1,5 @@
-import React from 'react';
-import { Building2, FileText, Mail, Search, Trash2, Users } from 'lucide-react';
+import React, { useState } from 'react';
+import { Building2, FileText, Mail, RefreshCw, Search, StickyNote, Trash2, Users } from 'lucide-react';
 import type { ContactInquiry, PlatformCompany } from '../../types/domain';
 
 interface PlatformTabProps {
@@ -15,6 +15,7 @@ interface PlatformTabProps {
   onApproveAction: (endpoint: string, message: string) => void;
   onUpdateInquiryStatus: (id: string, status: ContactInquiry['status'], adminNotes?: string) => void;
   onDeleteInquiry: (id: string) => void;
+  onRefresh?: () => void;
 }
 
 export function PlatformTab({
@@ -29,11 +30,15 @@ export function PlatformTab({
   setInquiryFilter,
   onApproveAction,
   onUpdateInquiryStatus,
-  onDeleteInquiry
+  onDeleteInquiry,
+  onRefresh
 }: PlatformTabProps) {
+  const [editingNoteId, setEditingNoteId] = useState<string | null>(null);
+  const [noteDraft, setNoteDraft] = useState('');
+
   return (
     <div className="platform-tab-layout">
-      <div className="platform-metrics-grid">
+      <div className="platform-metrics-grid platform-metrics-grid-4">
         <div className="metric-card card">
           <Building2 size={24} className="metric-icon" />
           <div className="metric-content">
@@ -72,8 +77,18 @@ export function PlatformTab({
       </div>
 
       <div className="card platform-companies-card">
-        <h2>Registered Tenant Organizations</h2>
-        <p>Monitor multi-tenant boundaries and approve pending enterprise workspaces.</p>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px', flexWrap: 'wrap', marginBottom: '12px' }}>
+          <div>
+            <h2 style={{ marginBottom: '4px' }}>Registered Tenant Organizations</h2>
+            <p style={{ margin: 0 }}>Monitor multi-tenant boundaries and approve pending enterprise workspaces.</p>
+          </div>
+          {onRefresh && (
+            <button type="button" className="btn-outline sm" onClick={onRefresh} title="Refresh Platform Metrics & Inquiries">
+              <RefreshCw size={14} />
+              <span>Refresh Data</span>
+            </button>
+          )}
+        </div>
 
         <div className="data-table-wrap">
           <table className="data-table">
@@ -125,6 +140,7 @@ export function PlatformTab({
                       </div>
                     )}
                     {c.approvalStatus === 'approved' && <span className="status-pill ready">Active</span>}
+                    {c.approvalStatus === 'rejected' && <span className="status-pill rejected">Rejected</span>}
                   </td>
                 </tr>
               ))}
@@ -233,7 +249,7 @@ export function PlatformTab({
                     </td>
                     <td style={{ maxWidth: '300px' }}>
                       <p style={{ margin: 0, fontSize: '13px', lineHeight: '1.4', wordBreak: 'break-word' }}>{inq.message}</p>
-                      {inq.adminNotes && (
+                      {inq.adminNotes && editingNoteId !== inq.id && (
                         <div
                           style={{
                             marginTop: '6px',
@@ -245,6 +261,38 @@ export function PlatformTab({
                           }}
                         >
                           <strong>Note:</strong> {inq.adminNotes}
+                        </div>
+                      )}
+                      {editingNoteId === inq.id && (
+                        <div className="inquiry-note-editor">
+                          <textarea
+                            placeholder="Add internal architect follow-up note..."
+                            value={noteDraft}
+                            maxLength={4000}
+                            onChange={e => setNoteDraft(e.target.value)}
+                          />
+                          <div style={{ display: 'flex', gap: '6px' }}>
+                            <button
+                              type="button"
+                              className="btn-primary sm"
+                              onClick={() => {
+                                onUpdateInquiryStatus(inq.id, inq.status, noteDraft.trim());
+                                setEditingNoteId(null);
+                              }}
+                            >
+                              Save Note
+                            </button>
+                            <button
+                              type="button"
+                              className="btn-ghost sm"
+                              onClick={() => {
+                                setEditingNoteId(null);
+                                setNoteDraft('');
+                              }}
+                            >
+                              Cancel
+                            </button>
+                          </div>
                         </div>
                       )}
                     </td>
@@ -299,6 +347,18 @@ export function PlatformTab({
                             Contacted
                           </button>
                         )}
+                        <button
+                          type="button"
+                          className="btn-outline sm"
+                          title={inq.adminNotes ? 'Edit Architect Note' : 'Add Architect Note'}
+                          onClick={() => {
+                            setEditingNoteId(inq.id);
+                            setNoteDraft(inq.adminNotes || '');
+                          }}
+                        >
+                          <StickyNote size={12} />
+                          <span>{inq.adminNotes ? 'Edit Note' : 'Note'}</span>
+                        </button>
                         <a
                           href={`mailto:${inq.email}?subject=RAG%20Hub%20Enterprise%20Follow-up%20for%20${encodeURIComponent(inq.company)}`}
                           className="btn-outline sm"

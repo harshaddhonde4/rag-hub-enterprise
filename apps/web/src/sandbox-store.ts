@@ -236,6 +236,66 @@ export const SANDBOX_USERS: SandboxUser[] = [
 
 const DYNAMIC_SESSIONS: Record<string, any> = {};
 
+const SANDBOX_COMPANIES: Array<{
+  id: string;
+  name: string;
+  slug: string;
+  approvalStatus: 'pending' | 'approved' | 'rejected';
+  createdAt: string;
+  userCount: number;
+  departmentCount: number;
+  documentCount: number;
+}> = [
+  {
+    id: '00000000-0000-0000-0000-000000000001',
+    name: 'Acme Corporation',
+    slug: 'acme',
+    approvalStatus: 'approved',
+    createdAt: '2026-08-15T00:00:00Z',
+    userCount: 5,
+    departmentCount: 4,
+    documentCount: 4
+  },
+  {
+    id: '00000000-0000-0000-0000-000000000002',
+    name: 'Aster Research Group',
+    slug: 'aster-research',
+    approvalStatus: 'approved',
+    createdAt: '2026-09-10T00:00:00Z',
+    userCount: 2,
+    departmentCount: 2,
+    documentCount: 3
+  }
+];
+
+const SANDBOX_INQUIRIES: Array<{
+  id: string;
+  name: string;
+  email: string;
+  company: string;
+  companySize: string;
+  department: string;
+  message: string;
+  status: 'new' | 'in_review' | 'contacted' | 'archived';
+  adminNotes?: string | null;
+  createdAt: string;
+  updatedAt: string;
+}> = [
+  {
+    id: 'inq-01',
+    name: 'Michael Vance',
+    email: 'mvance@fintech-sovereign.io',
+    company: 'FinTech Sovereign Global',
+    companySize: '5,000-10,000',
+    department: 'Compliance & Legal Risk',
+    message: 'Looking to deploy RAG Hub with PostgreSQL 16 pgvector in our private VPC for sovereign financial risk documents.',
+    status: 'new',
+    adminNotes: null,
+    createdAt: new Date(Date.now() - 3600000 * 2).toISOString(),
+    updatedAt: new Date(Date.now() - 3600000 * 2).toISOString()
+  }
+];
+
 // Helper to determine active user based on stored token
 export function getSandboxSession(token?: string) {
   if (token && DYNAMIC_SESSIONS[token]) {
@@ -354,6 +414,21 @@ export function handleSandboxApi(path: string, token?: string, options?: Request
   }
 
   if (basePath === '/companies/register' && method === 'POST') {
+    const slug = String(body.companySlug || '').trim().toLowerCase();
+    const existing = SANDBOX_COMPANIES.find(c => c.slug === slug);
+    if (existing) {
+      throw Object.assign(new Error('A company with this URL slug already exists.'), { status: 409 });
+    }
+    SANDBOX_COMPANIES.unshift({
+      id: 'comp-' + Date.now(),
+      name: String(body.companyName || slug).trim(),
+      slug,
+      approvalStatus: 'approved',
+      createdAt: new Date().toISOString(),
+      userCount: 1,
+      departmentCount: 1,
+      documentCount: 0
+    });
     return { success: true, message: 'Company registered successfully. You can now login.' };
   }
 
@@ -480,6 +555,15 @@ export function handleSandboxApi(path: string, token?: string, options?: Request
 
   // Dashboard & Analytics
   if (basePath === '/dashboard') {
+    if (session.platformAdmin) {
+      return {
+        documentCount: SANDBOX_COMPANIES.reduce((sum, c) => sum + c.documentCount, 0),
+        readyCount: SANDBOX_COMPANIES.reduce((sum, c) => sum + c.documentCount, 0),
+        tenantCount: SANDBOX_COMPANIES.length,
+        userCount: SANDBOX_COMPANIES.reduce((sum, c) => sum + c.userCount, 0),
+        recent: []
+      };
+    }
     return {
       documentCount: SANDBOX_DOCUMENTS.length,
       totalVectors: 1840,
@@ -828,59 +912,72 @@ export function handleSandboxApi(path: string, token?: string, options?: Request
   }
 
   if (basePath === '/platform/companies') {
-    return [
-      {
-        id: '00000000-0000-0000-0000-000000000001',
-        name: 'Acme Corporation',
-        slug: 'acme',
-        approvalStatus: 'approved',
-        createdAt: '2026-08-15T00:00:00Z',
-        userCount: 5,
-        departmentCount: 4,
-        documentCount: 4
-      },
-      {
-        id: '00000000-0000-0000-0000-000000000002',
-        name: 'Aster Research Group',
-        slug: 'aster-research',
-        approvalStatus: 'approved',
-        createdAt: '2026-09-10T00:00:00Z',
-        userCount: 2,
-        departmentCount: 2,
-        documentCount: 3
-      }
-    ];
+    return [...SANDBOX_COMPANIES];
+  }
+
+  if (basePath === '/platform/companies/pending') {
+    return SANDBOX_COMPANIES.filter(c => c.approvalStatus === 'pending');
+  }
+
+  if (basePath.startsWith('/platform/companies/') && basePath.endsWith('/approve') && method === 'POST') {
+    const id = basePath.replace('/platform/companies/', '').replace('/approve', '');
+    const company = SANDBOX_COMPANIES.find(c => c.id === id);
+    if (company) company.approvalStatus = 'approved';
+    return { ...(company || { id }), status: 'approved' };
+  }
+
+  if (basePath.startsWith('/platform/companies/') && basePath.endsWith('/reject') && method === 'POST') {
+    const id = basePath.replace('/platform/companies/', '').replace('/reject', '');
+    const company = SANDBOX_COMPANIES.find(c => c.id === id);
+    if (company) company.approvalStatus = 'rejected';
+    return { id, status: 'rejected' };
   }
 
   if (basePath === '/platform/inquiries') {
-    return [
-      {
-        id: 'inq-01',
-        name: 'Michael Vance',
-        email: 'mvance@fintech-sovereign.io',
-        company: 'FinTech Sovereign Global',
-        companySize: '5,000-10,000',
-        department: 'Compliance & Legal Risk',
-        message: 'Looking to deploy RAG Hub with PostgreSQL 16 pgvector in our private VPC for sovereign financial risk documents.',
-        status: 'new',
-        createdAt: new Date(Date.now() - 3600000 * 2).toISOString(),
-        updatedAt: new Date(Date.now() - 3600000 * 2).toISOString()
-      }
-    ];
+    return [...SANDBOX_INQUIRIES];
   }
 
   if (basePath.startsWith('/platform/inquiries/') && method === 'PATCH') {
-    return { success: true };
+    const id = basePath.replace('/platform/inquiries/', '');
+    const inquiry = SANDBOX_INQUIRIES.find(i => i.id === id);
+    if (!inquiry) {
+      throw Object.assign(new Error('Inquiry not found.'), { status: 404 });
+    }
+    if (body.status) inquiry.status = body.status;
+    if (body.adminNotes !== undefined) inquiry.adminNotes = body.adminNotes;
+    inquiry.updatedAt = new Date().toISOString();
+    return { success: true, inquiry: { ...inquiry } };
   }
 
   if (basePath.startsWith('/platform/inquiries/') && method === 'DELETE') {
-    return { success: true };
+    const id = basePath.replace('/platform/inquiries/', '');
+    const idx = SANDBOX_INQUIRIES.findIndex(i => i.id === id);
+    if (idx === -1) {
+      throw Object.assign(new Error('Inquiry not found.'), { status: 404 });
+    }
+    SANDBOX_INQUIRIES.splice(idx, 1);
+    return { success: true, message: 'Inquiry deleted.' };
   }
 
   if (basePath === '/contact' && method === 'POST') {
+    const now = new Date().toISOString();
+    const newInquiry = {
+      id: 'inq-' + Date.now(),
+      name: String(body.name || '').trim(),
+      email: String(body.email || '').trim(),
+      company: String(body.company || '').trim(),
+      companySize: String(body.companySize || '250-1000'),
+      department: String(body.department || 'Company-wide Knowledge'),
+      message: String(body.message || '').trim(),
+      status: 'new' as const,
+      adminNotes: null,
+      createdAt: now,
+      updatedAt: now
+    };
+    SANDBOX_INQUIRIES.unshift(newInquiry);
     return {
       success: true,
-      inquiryId: 'inq-' + Date.now(),
+      inquiryId: newInquiry.id,
       message: 'Thank you for reaching out to RAG Hub Enterprise. An Enterprise Solutions Architect will contact you within 4 business hours.'
     };
   }

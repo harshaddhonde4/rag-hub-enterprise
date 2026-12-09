@@ -1173,6 +1173,12 @@
   border-color: rgba(239, 68, 68, 0.3);
 }
 
+.status-pill.archived {
+  background: var(--bg-subtle);
+  color: var(--text-muted);
+  border-color: var(--bg-border);
+}
+
 [data-theme="light"] .status-pill.pending,
 [data-theme="light"] .status-pill.processing {
   background: #fef3c7;
@@ -1514,6 +1520,30 @@
   grid-template-columns: repeat(3, 1fr);
   gap: 20px;
   margin-bottom: 24px;
+}
+
+.platform-metrics-grid.platform-metrics-grid-4 {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.inquiry-note-editor {
+  margin-top: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.inquiry-note-editor textarea {
+  width: 100%;
+  min-height: 54px;
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--bg-border);
+  background: var(--surface-sunken);
+  color: var(--text-main);
+  font-size: 12px;
+  font-family: inherit;
+  resize: vertical;
 }
 
 .metric-card {
@@ -3907,6 +3937,7 @@
 
 @media (max-width: 1024px) {
   .platform-metrics-grid,
+  .platform-metrics-grid.platform-metrics-grid-4,
   .team-metrics-grid {
     grid-template-columns: repeat(2, 1fr);
     gap: 14px;
@@ -3927,6 +3958,7 @@
     padding: 16px;
   }
   .platform-metrics-grid,
+  .platform-metrics-grid.platform-metrics-grid-4,
   .team-metrics-grid,
   .dev-metrics-grid,
   .sla-metrics-grid,

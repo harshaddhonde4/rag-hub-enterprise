@@ -1468,15 +1468,52 @@ export function ContactPage({
     setFormData(prev => ({ ...prev, [field]: e.target.value }));
   };
 
+  function handleResetForm() {
+    setFormData({
+      name: '',
+      email: '',
+      company: '',
+      companySize: '250-1000',
+      department: 'Company-wide Knowledge',
+      message: ''
+    });
+    setErrorMessage('');
+    setSubmitted(false);
+  }
+
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
-    setSubmitting(true);
     setErrorMessage('');
+
+    const payload = {
+      name: formData.name.trim(),
+      email: formData.email.trim(),
+      company: formData.company.trim(),
+      companySize: formData.companySize,
+      department: formData.department,
+      message: formData.message.trim()
+    };
+
+    if (payload.name.length < 2) {
+      setErrorMessage('Please enter your full name (at least 2 characters).');
+      return;
+    }
+    if (payload.company.length < 2) {
+      setErrorMessage('Please enter your company name (at least 2 characters).');
+      return;
+    }
+    if (payload.message.length < 10) {
+      setErrorMessage('Please describe your requirements and security scope (at least 10 characters).');
+      return;
+    }
+
+    setSubmitting(true);
     try {
       await apiRequest('/contact', undefined, {
         method: 'POST',
-        body: JSON.stringify(formData)
+        body: JSON.stringify(payload)
       });
+      setFormData(payload);
       setSubmitted(true);
     } catch (err: any) {
       setErrorMessage(err.message || 'Error submitting request. Please check server connectivity and try again.');
@@ -1523,14 +1560,23 @@ export function ContactPage({
                     <span>Target Use Case: {formData.department}</span>
                     <span>Org Size: {formData.companySize} employees</span>
                   </div>
-                  <button
-                    type="button"
-                    className="btn-emerald-solid"
-                    onClick={onOpenAuth}
-                  >
-                    <span>Explore Pre-Provisioned Sandbox</span>
-                    <ArrowRight size={14} />
-                  </button>
+                  <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', justifyContent: 'center' }}>
+                    <button
+                      type="button"
+                      className="btn-emerald-solid"
+                      onClick={onOpenAuth}
+                    >
+                      <span>Explore Pre-Provisioned Sandbox</span>
+                      <ArrowRight size={14} />
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-plan-outline"
+                      onClick={handleResetForm}
+                    >
+                      Submit Another Inquiry
+                    </button>
+                  </div>
                 </div>
               ) : (
                 <form onSubmit={handleSubmit} className="enterprise-contact-form">
@@ -1538,7 +1584,7 @@ export function ContactPage({
                   <p className="form-subtext">Fill out the details below and our technical team will prepare a tailored demonstration.</p>
 
                   {errorMessage && (
-                    <div className="status-banner error">
+                    <div className="status-banner error" role="alert">
                       <AlertCircle size={16} />
                       <span>{errorMessage}</span>
                     </div>
@@ -1546,9 +1592,12 @@ export function ContactPage({
 
                   <div className="form-row-2">
                     <div className="input-group">
-                      <label>Full Name *</label>
+                      <label htmlFor="contact-full-name">Full Name *</label>
                       <input
+                        id="contact-full-name"
                         required
+                        minLength={2}
+                        maxLength={120}
                         type="text"
                         placeholder="Sarah Jenkins"
                         value={formData.name}
@@ -1556,8 +1605,9 @@ export function ContactPage({
                       />
                     </div>
                     <div className="input-group">
-                      <label>Work Email *</label>
+                      <label htmlFor="contact-work-email">Work Email *</label>
                       <input
+                        id="contact-work-email"
                         required
                         type="email"
                         placeholder="sjenkins@enterprise.com"
@@ -1569,9 +1619,12 @@ export function ContactPage({
 
                   <div className="form-row-2">
                     <div className="input-group">
-                      <label>Company Name *</label>
+                      <label htmlFor="contact-company-name">Company Name *</label>
                       <input
+                        id="contact-company-name"
                         required
+                        minLength={2}
+                        maxLength={160}
                         type="text"
                         placeholder="Global Financial Corp"
                         value={formData.company}
@@ -1579,8 +1632,8 @@ export function ContactPage({
                       />
                     </div>
                     <div className="input-group">
-                      <label>Organization Size</label>
-                      <select value={formData.companySize} onChange={handleChange('companySize')}>
+                      <label htmlFor="contact-org-size">Organization Size</label>
+                      <select id="contact-org-size" value={formData.companySize} onChange={handleChange('companySize')}>
                         <option value="50-250">50 – 250 Employees</option>
                         <option value="250-1000">250 – 1,000 Employees</option>
                         <option value="1000-5000">1,000 – 5,000 Employees</option>
@@ -1590,8 +1643,8 @@ export function ContactPage({
                   </div>
 
                   <div className="input-group">
-                    <label>Primary Department / Use Case</label>
-                    <select value={formData.department} onChange={handleChange('department')}>
+                    <label htmlFor="contact-department">Primary Department / Use Case</label>
+                    <select id="contact-department" value={formData.department} onChange={handleChange('department')}>
                       <option value="Finance & Accounting">Finance & Spend Governance</option>
                       <option value="Legal & Compliance">Legal, Risk & IP Governance</option>
                       <option value="Engineering & DevOps">Engineering & DevOps Incident Runbooks</option>
@@ -1601,14 +1654,20 @@ export function ContactPage({
                   </div>
 
                   <div className="input-group">
-                    <label>Requirements & Security Scope *</label>
+                    <label htmlFor="contact-requirements">Requirements &amp; Security Scope *</label>
                     <textarea
+                      id="contact-requirements"
                       required
+                      minLength={10}
+                      maxLength={5000}
                       rows={4}
                       placeholder="Please outline your current document volume, security constraints (e.g. SOC2, on-prem VPC), and deployment timeline..."
                       value={formData.message}
                       onChange={handleChange('message')}
                     ></textarea>
+                    <small className="help-text">
+                      Minimum 10 characters ({formData.message.trim().length}/5000)
+                    </small>
                   </div>
 
                   <button type="submit" className="btn-emerald-solid full-width" disabled={submitting}>
