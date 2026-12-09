@@ -301,12 +301,23 @@ export function handleSandboxApi(path: string, token?: string, options?: Request
 
   // Auth endpoints
   if (basePath === '/auth/login' && method === 'POST') {
-    const email = (body.email || 'admin@acme.demo').toLowerCase();
+    const email = String(body.email || '').trim().toLowerCase();
     const password = String(body.password || '');
-    if (password.length < 8 || (email.endsWith('.demo') && password !== 'demo-password' && password !== 'platform-password')) {
-      throw new Error('Invalid email, password, or tenant.');
+    const tenantSlug = String(body.tenantSlug || 'acme').trim().toLowerCase();
+
+    if (!email || !tenantSlug || password.length < 8) {
+      throw Object.assign(new Error('Invalid email, password, or tenant.'), { status: 401 });
     }
-    const tenantSlug = body.tenantSlug || 'acme';
+    if (email.endsWith('.demo') && password !== 'demo-password' && password !== 'platform-password') {
+      throw Object.assign(new Error('Invalid email, password, or tenant.'), { status: 401 });
+    }
+    if (email === 'user@aster.demo' && tenantSlug !== 'aster-research') {
+      throw Object.assign(new Error('Invalid email, password, or tenant.'), { status: 401 });
+    }
+    if (email.endsWith('@acme.demo') && tenantSlug !== 'acme') {
+      throw Object.assign(new Error('Invalid email, password, or tenant.'), { status: 401 });
+    }
+
     let mockToken = 'sandbox_acme_admin';
 
     if (email.includes('ops')) mockToken = 'sandbox_ops';
@@ -334,8 +345,10 @@ export function handleSandboxApi(path: string, token?: string, options?: Request
   }
 
   if (basePath === '/auth/platform/login' && method === 'POST') {
-    if (body.password && body.password !== 'platform-password') {
-      throw new Error('Invalid platform credentials.');
+    const email = String(body.email || '').trim().toLowerCase();
+    const password = String(body.password || '');
+    if (email !== 'platform@raghub.demo' || password !== 'platform-password') {
+      throw Object.assign(new Error('Invalid platform credentials.'), { status: 401 });
     }
     return { token: 'sandbox_platform_admin', user: getSandboxSession('sandbox_platform_admin') };
   }

@@ -1,7 +1,7 @@
 import React, { useEffect, useState, type ChangeEvent, type FormEvent } from 'react';
-import { AlertCircle, CheckCircle2, Lock, Moon, Play, ShieldCheck, Sun } from 'lucide-react';
+import { AlertCircle, CheckCircle2, Eye, EyeOff, Lock, Moon, Play, ShieldCheck, Sun } from 'lucide-react';
 import { apiRequest, enableExplicitSandbox } from '../../lib/api';
-import { toSlug } from '../../lib/export';
+import { normalizeSlugInput, toSlug } from '../../lib/export';
 
 interface AuthViewProps {
   onLogin: (token: string) => void;
@@ -19,39 +19,77 @@ export function AuthView({ onLogin, onCancel, theme, toggleTheme }: AuthViewProp
     companySlug: 'acme',
     departmentId: ''
   });
+  const [showPassword, setShowPassword] = useState(false);
   const [teamDepartments, setTeamDepartments] = useState<Array<{ id: string; name: string }>>([]);
   const [loadingDepts, setLoadingDepts] = useState(false);
+  const [deptLookupError, setDeptLookupError] = useState<string | null>(null);
   const [notice, setNotice] = useState<{ type: 'error' | 'success'; text: string } | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
   const setField = (key: string) => (event: ChangeEvent<HTMLInputElement | HTMLSelectElement>) => {
     const val = event.target.value;
+    setValues(curr => {
+      if (key === 'companySlug') {
+        return { ...curr, companySlug: normalizeSlugInput(val), departmentId: '' };
+      }
+      if (key.toLowerCase().includes('slug')) {
+        return { ...curr, [key]: normalizeSlugInput(val) };
+      }
+      return { ...curr, [key]: val };
+    });
+  };
+
+  const finalizeSlugField = (key: string) => () => {
+    setValues(curr => ({ ...curr, [key]: toSlug(curr[key] || '') }));
+  };
+
+  const switchMode = (nextMode: 'login' | 'company' | 'user' | 'platform') => {
+    setMode(nextMode);
+    setNotice(null);
+    setShowPassword(false);
     setValues(curr => ({
       ...curr,
-      [key]: key.toLowerCase().includes('slug') ? toSlug(val) : val
+      password: '',
+      email: nextMode === 'platform' || mode === 'platform' ? '' : curr.email
     }));
   };
 
   useEffect(() => {
     if (mode !== 'user') return;
     let cancelled = false;
-    const slug = values.companySlug || 'acme';
+    const slug = toSlug(values.companySlug || '');
+    if (!slug) {
+      Promise.resolve().then(() => {
+        if (cancelled) return;
+        setTeamDepartments([]);
+        setDeptLookupError('Enter an approved company slug to load departments.');
+      });
+      return () => {
+        cancelled = true;
+      };
+    }
     Promise.resolve().then(() => {
-      if (!cancelled) setLoadingDepts(true);
+      if (!cancelled) {
+        setLoadingDepts(true);
+        setDeptLookupError(null);
+      }
     });
     apiRequest<{ departments?: Array<{ id: string; name: string }> }>(`/companies/${slug}/departments`)
       .then(res => {
         if (cancelled) return;
-        const depts = res?.departments;
-        if (depts) {
-          setTeamDepartments(depts);
-          if (depts[0]) {
-            setValues(curr => (curr.departmentId ? curr : { ...curr, departmentId: depts[0].id }));
-          }
-        }
+        const depts = res?.departments || [];
+        setTeamDepartments(depts);
+        setDeptLookupError(depts.length === 0 ? 'No approved departments found for this company yet.' : null);
+        setValues(curr => ({
+          ...curr,
+          departmentId: depts.some(d => d.id === curr.departmentId) ? curr.departmentId : depts[0]?.id || ''
+        }));
       })
-      .catch(() => {
-        if (!cancelled) setTeamDepartments([]);
+      .catch(err => {
+        if (!cancelled) {
+          setTeamDepartments([]);
+          setDeptLookupError((err as Error).message || 'Approved company not found.');
+        }
       })
       .finally(() => {
         if (!cancelled) setLoadingDepts(false);
@@ -93,6 +131,7 @@ export function AuthView({ onLogin, onCancel, theme, toggleTheme }: AuthViewProp
 
     setMode(nextMode);
     setValues(curr => ({ ...curr, ...nextValues }));
+    setShowPassword(false);
     setNotice(null);
 
     if (autoLogin) {
@@ -118,10 +157,11 @@ export function AuthView({ onLogin, onCancel, theme, toggleTheme }: AuthViewProp
     setSubmitting(true);
     try {
       if (mode === 'login') {
+        const normalizedSlug = toSlug(values.tenantSlug || '') || 'acme';
         const res = await apiRequest<{ token: string }>('/auth/login', undefined, {
           method: 'POST',
           body: JSON.stringify({
-            tenantSlug: values.tenantSlug?.trim() || 'acme',
+            tenantSlug: normalizedSlug,
             email: values.email?.trim() || '',
             password: values.password || ''
           })
@@ -137,23 +177,40 @@ export function AuthView({ onLogin, onCancel, theme, toggleTheme }: AuthViewProp
         });
         onLogin(res.token);
       } else if (mode === 'company') {
+        const companySlug = toSlug(values.companySlug || '');
         const res = await apiRequest<{ message?: string }>('/companies/register', undefined, {
           method: 'POST',
-          body: JSON.stringify(values)
+          body: JSON.stringify({
+            companyName: values.companyName?.trim() || '',
+            companySlug,
+            adminName: values.adminName?.trim() || '',
+            adminEmail: values.adminEmail?.trim() || '',
+            password: values.password || ''
+          })
         });
         setNotice({ type: 'success', text: res.message || 'Company registered successfully. You can now login.' });
+        setShowPassword(false);
+        setValues(curr => ({
+          ...curr,
+          tenantSlug: companySlug || curr.tenantSlug,
+          email: curr.adminEmail || '',
+          password: ''
+        }));
         setMode('login');
       } else if (mode === 'user') {
-        const res = await apiRequest<{ message?: string }>(`/companies/${values.companySlug || 'acme'}/users/register`, undefined, {
+        const companySlug = toSlug(values.companySlug || '') || 'acme';
+        const res = await apiRequest<{ message?: string }>(`/companies/${companySlug}/users/register`, undefined, {
           method: 'POST',
           body: JSON.stringify({
-            displayName: values.displayName,
-            email: values.email,
-            password: values.password,
+            displayName: values.displayName?.trim() || '',
+            email: values.email?.trim() || '',
+            password: values.password || '',
             departmentId: values.departmentId || undefined
           })
         });
         setNotice({ type: 'success', text: res.message || 'Registration submitted for company administrator approval.' });
+        setShowPassword(false);
+        setValues(curr => ({ ...curr, displayName: '', email: '', password: '' }));
       }
     } catch (err) {
       setNotice({ type: 'error', text: (err as Error).message });
@@ -285,38 +342,72 @@ export function AuthView({ onLogin, onCancel, theme, toggleTheme }: AuthViewProp
         </div>
 
         <div className="auth-tabs">
-          <button type="button" className={mode === 'login' ? 'active' : ''} onClick={() => { setMode('login'); setNotice(null); }}>
+          <button type="button" className={mode === 'login' ? 'active' : ''} onClick={() => switchMode('login')}>
             Tenant Login
           </button>
-          <button type="button" className={mode === 'company' ? 'active' : ''} onClick={() => { setMode('company'); setNotice(null); }}>
+          <button type="button" className={mode === 'company' ? 'active' : ''} onClick={() => switchMode('company')}>
             Register Company
           </button>
-          <button type="button" className={mode === 'user' ? 'active' : ''} onClick={() => { setMode('user'); setNotice(null); }}>
+          <button type="button" className={mode === 'user' ? 'active' : ''} onClick={() => switchMode('user')}>
             Join Team
           </button>
-          <button type="button" className={mode === 'platform' ? 'active' : ''} onClick={() => { setMode('platform'); setNotice(null); }}>
+          <button type="button" className={mode === 'platform' ? 'active' : ''} onClick={() => switchMode('platform')}>
             Platform Portal
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="auth-form">
+        <form key={mode} onSubmit={handleSubmit} className="auth-form" autoComplete="off">
           {mode === 'company' && (
             <>
               <div className="input-group">
-                <label>Company Name</label>
-                <input required placeholder="e.g. Acme Corporation" value={values.companyName || ''} onChange={setField('companyName')} />
+                <label htmlFor="auth-company-name">Company Name</label>
+                <input
+                  id="auth-company-name"
+                  name="company-name"
+                  autoComplete="organization"
+                  required
+                  placeholder="e.g. Acme Corporation"
+                  value={values.companyName || ''}
+                  onChange={setField('companyName')}
+                />
               </div>
               <div className="input-group">
-                <label>Company Slug (URL Identifier)</label>
-                <input required placeholder="e.g. acme" value={values.companySlug || ''} onChange={setField('companySlug')} />
+                <label htmlFor="auth-company-slug">Company Slug (URL Identifier)</label>
+                <input
+                  id="auth-company-slug"
+                  name="company-slug"
+                  autoComplete="off"
+                  required
+                  placeholder="e.g. acme-corp"
+                  value={values.companySlug || ''}
+                  onChange={setField('companySlug')}
+                  onBlur={finalizeSlugField('companySlug')}
+                />
               </div>
               <div className="input-group">
-                <label>Administrator Full Name</label>
-                <input required placeholder="e.g. Jane Doe" value={values.adminName || ''} onChange={setField('adminName')} />
+                <label htmlFor="auth-admin-name">Administrator Full Name</label>
+                <input
+                  id="auth-admin-name"
+                  name="admin-name"
+                  autoComplete="name"
+                  required
+                  placeholder="e.g. Jane Doe"
+                  value={values.adminName || ''}
+                  onChange={setField('adminName')}
+                />
               </div>
               <div className="input-group">
-                <label>Administrator Work Email</label>
-                <input required type="email" placeholder="admin@acme.com" value={values.adminEmail || ''} onChange={setField('adminEmail')} />
+                <label htmlFor="auth-admin-email">Administrator Work Email</label>
+                <input
+                  id="auth-admin-email"
+                  name="admin-email"
+                  autoComplete="off"
+                  required
+                  type="email"
+                  placeholder="admin@acme.com"
+                  value={values.adminEmail || ''}
+                  onChange={setField('adminEmail')}
+                />
               </div>
             </>
           )}
@@ -324,15 +415,31 @@ export function AuthView({ onLogin, onCancel, theme, toggleTheme }: AuthViewProp
           {mode === 'user' && (
             <>
               <div className="input-group">
-                <label>Company Slug</label>
-                <input required placeholder="e.g. acme" value={values.companySlug || 'acme'} onChange={setField('companySlug')} />
+                <label htmlFor="auth-join-slug">Company Slug</label>
+                <input
+                  id="auth-join-slug"
+                  name="join-company-slug"
+                  autoComplete="off"
+                  required
+                  placeholder="e.g. acme or aster-research"
+                  value={values.companySlug || ''}
+                  onChange={setField('companySlug')}
+                  onBlur={finalizeSlugField('companySlug')}
+                />
               </div>
               <div className="input-group">
-                <label>Target Department</label>
+                <label htmlFor="auth-join-department">Target Department</label>
                 {loadingDepts ? (
                   <div className="input-loading-placeholder">Loading available departments...</div>
                 ) : teamDepartments.length > 0 ? (
-                  <select value={values.departmentId || ''} onChange={setField('departmentId')} className="dept-select-full" required>
+                  <select
+                    id="auth-join-department"
+                    name="department-id"
+                    value={values.departmentId || ''}
+                    onChange={setField('departmentId')}
+                    className="dept-select-full"
+                    required
+                  >
                     <option value="">Select your assigned department...</option>
                     {teamDepartments.map(d => (
                       <option key={d.id} value={d.id}>
@@ -341,21 +448,34 @@ export function AuthView({ onLogin, onCancel, theme, toggleTheme }: AuthViewProp
                     ))}
                   </select>
                 ) : (
-                  <input
-                    placeholder="Enter department name (defaults to General)"
-                    value={values.departmentName || ''}
-                    onChange={setField('departmentName')}
-                  />
+                  <div className="input-loading-placeholder">{deptLookupError || 'No approved departments loaded.'}</div>
                 )}
                 <small className="help-text">Database Row-Level Security will isolate your session to this department boundary.</small>
               </div>
               <div className="input-group">
-                <label>Your Full Name</label>
-                <input required placeholder="e.g. Alex Smith" value={values.displayName || ''} onChange={setField('displayName')} />
+                <label htmlFor="auth-user-name">Your Full Name</label>
+                <input
+                  id="auth-user-name"
+                  name="display-name"
+                  autoComplete="name"
+                  required
+                  placeholder="e.g. Alex Smith"
+                  value={values.displayName || ''}
+                  onChange={setField('displayName')}
+                />
               </div>
               <div className="input-group">
-                <label>Work Email</label>
-                <input required type="email" placeholder="alex@acme.com" value={values.email || ''} onChange={setField('email')} />
+                <label htmlFor="auth-user-email">Work Email</label>
+                <input
+                  id="auth-user-email"
+                  name="join-email"
+                  autoComplete="off"
+                  required
+                  type="email"
+                  placeholder="alex@acme.com"
+                  value={values.email || ''}
+                  onChange={setField('email')}
+                />
               </div>
             </>
           )}
@@ -363,33 +483,74 @@ export function AuthView({ onLogin, onCancel, theme, toggleTheme }: AuthViewProp
           {mode === 'login' && (
             <>
               <div className="input-group">
-                <label>Company URL Slug</label>
-                <input required placeholder="acme" value={values.tenantSlug || ''} onChange={setField('tenantSlug')} />
+                <label htmlFor="auth-login-slug">Company URL Slug</label>
+                <input
+                  id="auth-login-slug"
+                  name="tenant-slug"
+                  autoComplete="off"
+                  required
+                  placeholder="acme or aster-research"
+                  value={values.tenantSlug || ''}
+                  onChange={setField('tenantSlug')}
+                  onBlur={finalizeSlugField('tenantSlug')}
+                />
               </div>
               <div className="input-group">
-                <label>Work Email</label>
-                <input required type="email" placeholder="admin@acme.demo" value={values.email || ''} onChange={setField('email')} />
+                <label htmlFor="auth-login-email">Work Email</label>
+                <input
+                  id="auth-login-email"
+                  name="login-email"
+                  autoComplete="off"
+                  required
+                  type="email"
+                  placeholder="admin@acme.demo"
+                  value={values.email || ''}
+                  onChange={setField('email')}
+                />
               </div>
             </>
           )}
 
           {mode === 'platform' && (
             <div className="input-group">
-              <label>Platform Master Email</label>
-              <input required type="email" placeholder="platform@raghub.demo" value={values.email || ''} onChange={setField('email')} />
+              <label htmlFor="auth-platform-email">Platform Master Email</label>
+              <input
+                id="auth-platform-email"
+                name="platform-email"
+                autoComplete="off"
+                required
+                type="email"
+                placeholder="platform@raghub.demo"
+                value={values.email || ''}
+                onChange={setField('email')}
+              />
             </div>
           )}
 
           <div className="input-group">
-            <label>Password</label>
-            <input
-              required
-              type="password"
-              placeholder="••••••••"
-              minLength={8}
-              value={values.password || ''}
-              onChange={setField('password')}
-            />
+            <label htmlFor={`auth-password-${mode}`}>Password</label>
+            <div className="password-input-wrap">
+              <input
+                id={`auth-password-${mode}`}
+                name={`password-${mode}`}
+                autoComplete="new-password"
+                required
+                type={showPassword ? 'text' : 'password'}
+                placeholder={mode === 'login' || mode === 'platform' ? 'Enter your password' : 'Create password (min. 8 characters)'}
+                minLength={8}
+                value={values.password || ''}
+                onChange={setField('password')}
+              />
+              <button
+                type="button"
+                className="password-toggle-btn"
+                onClick={() => setShowPassword(prev => !prev)}
+                aria-label={showPassword ? 'Hide password' : 'Show password'}
+                title={showPassword ? 'Hide password' : 'Show password'}
+              >
+                {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+              </button>
+            </div>
             <small className="help-text">Standard enterprise security requires at least 8 characters.</small>
           </div>
 

@@ -8,11 +8,15 @@ export function formatBytes(bytes: number | string): string {
   return `${(n / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-export const toSlug = (value: string) =>
+export const normalizeSlugInput = (value: string) =>
   value
     .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/(^-|-$)/g, '');
+    .replace(/[^a-z0-9-]+/g, '-')
+    .replace(/-{2,}/g, '-')
+    .replace(/^-+/, '');
+
+export const toSlug = (value: string) =>
+  normalizeSlugInput(value).replace(/-+$/, '');
 
 /** Neutralizes spreadsheet formula injection (CWE-1236) in CSV cells. */
 export function sanitizeCsvCell(raw: unknown): string {

@@ -14,7 +14,10 @@ authRouter.post('/auth/login', rateLimit('login', 12, 15 * 60_000), async (req, 
       .object({
         email: z.string().email(),
         password: z.string().min(8),
-        tenantSlug: z.string().default('acme')
+        tenantSlug: z
+          .string()
+          .default('acme')
+          .transform(v => v.trim().toLowerCase())
       })
       .parse(req.body);
 
@@ -151,9 +154,10 @@ authRouter.post('/companies/register', rateLimit('company-register', 5, 60 * 60_
 
 authRouter.get('/companies/:slug/departments', rateLimit('company-departments', 30, 60_000), async (req, res, next) => {
   try {
+    const slug = String(req.params.slug || '').trim().toLowerCase();
     const company = await pool.query<{ id: string; name: string }>(
       "SELECT id, name FROM tenants WHERE slug = $1 AND approval_status = 'approved'",
-      [req.params.slug]
+      [slug]
     );
     if (!company.rows[0]) return res.status(404).json({ error: 'Approved company not found.' });
     const depts = await pool.query<{ id: string; name: string }>(
@@ -168,6 +172,7 @@ authRouter.get('/companies/:slug/departments', rateLimit('company-departments', 
 
 authRouter.post('/companies/:slug/users/register', rateLimit('user-register', 8, 60 * 60_000), async (req, res, next) => {
   try {
+    const slug = String(req.params.slug || '').trim().toLowerCase();
     const body = z
       .object({
         displayName: z.string().min(2).max(120),
@@ -179,7 +184,7 @@ authRouter.post('/companies/:slug/users/register', rateLimit('user-register', 8,
 
     const company = await pool.query<{ id: string }>(
       "SELECT id FROM tenants WHERE slug = $1 AND approval_status = 'approved'",
-      [req.params.slug]
+      [slug]
     );
     if (!company.rows[0]) return res.status(404).json({ error: 'Approved company not found.' });
     const tenantId = company.rows[0].id;

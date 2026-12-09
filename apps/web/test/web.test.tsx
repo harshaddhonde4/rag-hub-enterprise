@@ -3,11 +3,12 @@ import assert from 'node:assert/strict';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { apiRequest, disableExplicitSandbox, enableExplicitSandbox, isExplicitSandboxActive } from '../src/lib/api';
-import { buildAnswerMarkdown, buildAuditCsv, sanitizeCsvCell } from '../src/lib/export';
+import { buildAnswerMarkdown, buildAuditCsv, normalizeSlugInput, sanitizeCsvCell, toSlug } from '../src/lib/export';
 import { canUserPerform, getDefaultTab, isTabAllowed } from '../src/lib/rbac';
 import { resolveLocationState } from '../src/lib/routing';
 import { handleSandboxApi } from '../src/sandbox-store';
 import { AuditTab } from '../src/features/audit/AuditTab';
+import { AuthView } from '../src/features/auth/AuthView';
 import { DocumentsTab } from '../src/features/documents/DocumentsTab';
 import { ObservabilityTab } from '../src/features/observability/ObservabilityTab';
 
@@ -269,5 +270,38 @@ describe('SPA Routing & Admin Navigation Stability', () => {
     } finally {
       globalThis.fetch = origFetch;
     }
+  });
+
+  it('should render AuthView with empty password, non-dot placeholder, autofill suppression, and password toggle', () => {
+    const authHtml = renderToStaticMarkup(React.createElement(AuthView, { onLogin: () => {} }));
+    assert.doesNotMatch(authHtml, /placeholder="••••••••"/);
+    assert.match(authHtml, /placeholder="Enter your password"/);
+    assert.match(authHtml, /autoComplete="new-password"|autocomplete="new-password"/);
+    assert.match(authHtml, /aria-label="Show password"/);
+    assert.match(authHtml, /value=""/);
+  });
+
+  it('should preserve hyphens while typing slugs and reject cross-tenant or empty-password sandbox logins', () => {
+    assert.equal(normalizeSlugInput('aster-'), 'aster-');
+    assert.equal(normalizeSlugInput('Aster Research'), 'aster-research');
+    assert.equal(toSlug('aster-'), 'aster');
+
+    assert.throws(
+      () =>
+        handleSandboxApi('/auth/login', undefined, {
+          method: 'POST',
+          body: JSON.stringify({ email: 'ops@acme.demo', password: 'demo-password', tenantSlug: 'aster-research' })
+        }),
+      /Invalid email, password, or tenant/
+    );
+
+    assert.throws(
+      () =>
+        handleSandboxApi('/auth/platform/login', undefined, {
+          method: 'POST',
+          body: JSON.stringify({ email: 'platform@raghub.demo', password: '' })
+        }),
+      /Invalid platform credentials/
+    );
   });
 });
