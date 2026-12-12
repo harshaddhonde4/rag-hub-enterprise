@@ -197,6 +197,18 @@ export function AnalyticsTab({
               );
             })}
           </div>
+          {(analyticsData?.agentBreakdown?.length ?? 0) > 0 && (
+            <div className="agent-breakdown-strip">
+              <span className="agent-strip-label">Specialist Agent Invocations:</span>
+              <div className="agent-breakdown-pills">
+                {(analyticsData.agentBreakdown as Array<{ name: string; queryCount: number }>).map(ag => (
+                  <span key={ag.name} className="agent-breakdown-chip">
+                    <strong>{ag.name}</strong> · {ag.queryCount}
+                  </span>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
       )}
 

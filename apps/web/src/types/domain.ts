@@ -145,6 +145,30 @@ export type ContactInquiry = {
   updatedAt: string;
 };
 
+export type SearchMode = 'auto' | 'hybrid' | 'vector' | 'keyword';
+export type AgentMode = 'auto' | 'finance' | 'legal' | 'operations' | 'hr' | 'security' | 'general';
+
+export type RoutedAgentInfo = {
+  id: Exclude<AgentMode, 'auto'>;
+  name: string;
+  shortLabel: string;
+  specialty: string;
+  autoRouted: boolean;
+  confidencePct: number;
+  matchedSignals: string[];
+  reason: string;
+};
+
+export type RetrievalRoutingInfo = {
+  requestedMode: SearchMode;
+  resolvedMode: 'hybrid' | 'vector' | 'keyword';
+  autoRouted: boolean;
+  fallbackUsed: boolean;
+  reason: string;
+  signals: string[];
+  domainMismatchHint?: string | null;
+};
+
 export type Citation = {
   text: string;
   chunk: number;
@@ -153,6 +177,7 @@ export type Citation = {
   score: number;
   vectorScore?: number;
   textScore?: number;
+  rerankScore?: number;
   matchType?: string;
 };
 
@@ -163,7 +188,9 @@ export type ChatMessage = {
   citations?: Citation[];
   generation?: string;
   retrieval?: string;
-  searchMode?: 'hybrid' | 'vector' | 'keyword';
+  searchMode?: SearchMode;
+  routing?: RetrievalRoutingInfo;
+  agent?: RoutedAgentInfo;
   verification?: GroundingVerification;
   dlpNotice?: string | null;
   departmentName?: string;

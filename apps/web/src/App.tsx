@@ -59,6 +59,7 @@ import {
   SolutionsPage
 } from './public-pages';
 import type {
+  AgentMode,
   ApiKeyItem,
   AuditEvent,
   AuditVerifyResult,
@@ -76,6 +77,7 @@ import type {
   PublicPageKey,
   RagBenchmarkResult,
   Role,
+  SearchMode,
   UserProfile,
   WebhookItem,
   WorkspaceTabKey
@@ -166,7 +168,7 @@ export function App() {
   const [copiedSnippet, setCopiedSnippet] = useState(false);
   const [playgroundQuery, setPlaygroundQuery] = useState('What are the enterprise compliance and data isolation protocols?');
   const [playgroundDeptId, setPlaygroundDeptId] = useState('');
-  const [playgroundMode, setPlaygroundMode] = useState<'hybrid' | 'vector' | 'keyword'>('hybrid');
+  const [playgroundMode, setPlaygroundMode] = useState<SearchMode>('auto');
   const [playgroundLoading, setPlaygroundLoading] = useState(false);
   const [playgroundResult, setPlaygroundResult] = useState<any | null>(null);
   const [playgroundLatency, setPlaygroundLatency] = useState<number | null>(null);
@@ -182,7 +184,8 @@ export function App() {
   const [chatHistory, setChatHistory] = useState<ChatMessage[]>([]);
   const [isQuerying, setIsQuerying] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
-  const [searchMode, setSearchMode] = useState<'hybrid' | 'vector' | 'keyword'>('hybrid');
+  const [searchMode, setSearchMode] = useState<SearchMode>('auto');
+  const [agentMode, setAgentMode] = useState<AgentMode>('auto');
   const [quickToolsOpen, setQuickToolsOpen] = useState(false);
   const [quickToolMode, setQuickToolMode] = useState<'summarize' | 'checklist' | 'compare' | 'adhoc'>('summarize');
   const [selectedToolDocId, setSelectedToolDocId] = useState('');
@@ -393,6 +396,9 @@ export function App() {
     setDiagnosticsTimestamp(null);
     setQuestion('');
     setChatHistory([]);
+    setSearchMode('auto');
+    setAgentMode('auto');
+    setPlaygroundMode('auto');
     setQuickToolsOpen(false);
     setSelectedToolDocId('');
     setSelectedToolDocId2('');
@@ -634,7 +640,7 @@ export function App() {
     try {
       const res = await apiRequest<any>('/rag/query', token, {
         method: 'POST',
-        body: JSON.stringify({ question: queryText, departmentId: selectedDeptId, searchMode })
+        body: JSON.stringify({ question: queryText, departmentId: selectedDeptId, searchMode, agentMode })
       });
       const respTime = new Date();
       setChatHistory(prev => [
@@ -647,6 +653,8 @@ export function App() {
           generation: res.generation,
           retrieval: res.retrieval,
           searchMode: res.searchMode || searchMode,
+          routing: res.routing,
+          agent: res.agent,
           verification: res.verification,
           dlpNotice: res.dlpNotice || null,
           departmentName: currentDept?.name,
@@ -1032,7 +1040,12 @@ export function App() {
     try {
       const res = await apiRequest('/rag/query', token, {
         method: 'POST',
-        body: JSON.stringify({ question: playgroundQuery.trim(), departmentId: targetDept, searchMode: playgroundMode })
+        body: JSON.stringify({
+          question: playgroundQuery.trim(),
+          departmentId: targetDept,
+          searchMode: playgroundMode,
+          agentMode: 'auto'
+        })
       });
       setPlaygroundLatency(Math.round(performance.now() - t0));
       setPlaygroundResult(res);
@@ -1530,6 +1543,8 @@ export function App() {
                 setQuestion={setQuestion}
                 searchMode={searchMode}
                 setSearchMode={setSearchMode}
+                agentMode={agentMode}
+                setAgentMode={setAgentMode}
                 isQuerying={isQuerying}
                 copiedId={copiedId}
                 onAskQuestion={handleAskQuestion}

@@ -140,11 +140,16 @@ export async function embed(texts: string[]): Promise<number[][] | null> {
   return results;
 }
 
-export async function generateGroundedAnswer(question: string, context: { title: string; text: string }[]) {
+export async function generateGroundedAnswer(
+  question: string,
+  context: { title: string; text: string }[],
+  systemInstruction?: string
+) {
   if (!context.length) return null;
   const evidence = context.map((item, index) => `[${index + 1}] ${item.title}\n${item.text}`).join('\n\n');
   return runChatCompletion(
-    'You are a secure enterprise multi-tenant RAG assistant. Answer only from the supplied authorized department evidence. If evidence is insufficient, state that clearly. Never hallucinate or assume facts. Cite sources accurately using [1], [2].',
+    systemInstruction ||
+      'You are a secure enterprise multi-tenant RAG assistant. Answer only from the supplied authorized department evidence. If evidence is insufficient, state that clearly. Never hallucinate or assume facts. Cite sources accurately using [1], [2].',
     `Question: ${question}\n\nAuthorized evidence:\n${evidence}`
   );
 }

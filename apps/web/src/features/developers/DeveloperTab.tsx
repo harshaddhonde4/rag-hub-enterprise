@@ -1,7 +1,7 @@
 import React, { type FormEvent } from 'react';
 import { AlertCircle, BookOpen, Check, CheckCircle2, Clock, Copy, Download, KeyRound, Play, Plus, Radio, RefreshCw, Trash2, Zap } from 'lucide-react';
 import { ModalShell } from '../../components/ui/ModalShell';
-import type { ApiKeyItem, Department, WebhookItem } from '../../types/domain';
+import type { ApiKeyItem, Department, SearchMode, WebhookItem } from '../../types/domain';
 
 interface DeveloperTabProps {
   apiKeys: ApiKeyItem[];
@@ -12,8 +12,8 @@ interface DeveloperTabProps {
   setPlaygroundQuery: (q: string) => void;
   playgroundDeptId: string;
   setPlaygroundDeptId: (id: string) => void;
-  playgroundMode: 'hybrid' | 'vector' | 'keyword';
-  setPlaygroundMode: (m: 'hybrid' | 'vector' | 'keyword') => void;
+  playgroundMode: SearchMode;
+  setPlaygroundMode: (m: SearchMode) => void;
   playgroundLoading: boolean;
   playgroundResult: any | null;
   playgroundLatency: number | null;
@@ -350,6 +350,13 @@ func main() {
             <div className="form-group">
               <label>Search Strategy</label>
               <div className="mode-toggle-group">
+                <button
+                  type="button"
+                  className={`mode-btn ${playgroundMode === 'auto' ? 'active' : ''}`}
+                  onClick={() => setPlaygroundMode('auto')}
+                >
+                  Auto (Adaptive)
+                </button>
                 <button
                   type="button"
                   className={`mode-btn ${playgroundMode === 'hybrid' ? 'active' : ''}`}

@@ -5,6 +5,7 @@ import { computeMerkleRoot } from '../src/db.js';
 import { evaluateAnswerGroundedness, inspectPromptFirewall, scanSensitiveData } from '../src/guardrails.js';
 import { extractText } from '../src/ingestion.js';
 import { renderPrometheusMetrics, resetMetricsForTests } from '../src/metrics.js';
+import { rerankCitations, resolveDomainAgent, resolveRetrievalStrategy } from '../src/router.js';
 import {
   assertSafeWebhookUrl,
   hasRoleCapability,
@@ -220,5 +221,84 @@ describe('Zero-Trust DLP, Prompt-Injection Firewall & Answer Groundedness Engine
     const empty = evaluateAnswerGroundedness('No authorized material was found in this department.', []);
     assert.equal(empty.scorePct, 0);
     assert.equal(empty.status, 'unverified');
+  });
+});
+
+describe('Adaptive Query Retrieval Router, Domain Specialist Agents & Precision Reranking', () => {
+  it('should automatically select lexical, dense vector, or hybrid RRF strategies based on prompt structure', () => {
+    const exactClause = resolveRetrievalStrategy('What is "Right to Erasure" Art. 28?', 'auto');
+    assert.equal(exactClause.autoRouted, true);
+    assert.equal(exactClause.resolvedMode, 'keyword');
+
+    const conceptual = resolveRetrievalStrategy('Explain the architecture overview for tenant isolation', 'auto');
+    assert.equal(conceptual.autoRouted, true);
+    assert.equal(conceptual.resolvedMode, 'vector');
+
+    const complexThreshold = resolveRetrievalStrategy(
+      'What are domestic travel meal per diem allowances and CFO spend approval thresholds above $25,000?',
+      'auto'
+    );
+    assert.equal(complexThreshold.autoRouted, true);
+    assert.equal(complexThreshold.resolvedMode, 'hybrid');
+
+    const explicit = resolveRetrievalStrategy('Explain how hybrid search works', 'hybrid');
+    assert.equal(explicit.autoRouted, false);
+    assert.equal(explicit.resolvedMode, 'hybrid');
+  });
+
+  it('should route prompts to specialized Finance, Legal, Operations, and Security agents while preserving domain boundaries', () => {
+    const finance = resolveDomainAgent('What is our domestic travel meal per diem and CFO budget approval cap?', 'auto', 'Finance');
+    assert.equal(finance.id, 'finance');
+    assert.equal(finance.name, 'Finance & Treasury Agent');
+    assert.equal(finance.domainMismatchHint, null);
+
+    const legal = resolveDomainAgent('Explain GDPR Right to Erasure terms and MSA limitation of liability', 'auto', 'Legal');
+    assert.equal(legal.id, 'legal');
+    assert.match(legal.systemPrompt, /Legal & Compliance Counsel/);
+
+    const ops = resolveDomainAgent('What is our P1 Sev-1 outage failover war room runbook and RTO target?', 'auto', 'Operations');
+    assert.equal(ops.id, 'operations');
+    assert.match(ops.systemPrompt, /Operations & SRE Incident/);
+
+    // Cross-domain intent asked inside Operations warns constructively without loosening RLS scope
+    const mismatch = resolveDomainAgent(
+      'What are the domestic travel meal per diem budgets and CFO spend limits?',
+      'auto',
+      'Operations'
+    );
+    assert.equal(mismatch.id, 'finance');
+    assert.match(mismatch.domainMismatchHint || '', /strictly bounded to "Operations"/);
+  });
+
+  it('should rerank candidate chunks by exact term coverage, bigram match, and specialist domain signals', () => {
+    const ranked = rerankCitations(
+      'CFO spend approval above $25,000 budget threshold',
+      [
+        {
+          documentId: 'd1',
+          title: 'General-FAQ.md',
+          chunk: 0,
+          text: 'Our office hours are 9am to 5pm Monday through Friday.',
+          score: 0.9,
+          vectorScore: 0.9,
+          textScore: 0,
+          matchType: 'vector'
+        },
+        {
+          documentId: 'd2',
+          title: 'Procurement-&-Vendor-Spend-Thresholds.md',
+          chunk: 0,
+          text: 'Capital expenditures require CFO spend approval above $25,000 under budget thresholds.',
+          score: 0.82,
+          vectorScore: 0.82,
+          textScore: 0.5,
+          matchType: 'hybrid'
+        }
+      ],
+      'finance',
+      5
+    );
+    assert.equal(ranked[0].documentId, 'd2');
+    assert.ok(ranked[0].rerankScore > ranked[1].rerankScore);
   });
 });

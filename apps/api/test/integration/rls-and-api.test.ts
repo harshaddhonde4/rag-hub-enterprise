@@ -6,7 +6,7 @@ import type { AddressInfo } from 'node:net';
 import { Pool } from 'pg';
 import { createApp } from '../../src/app.js';
 import { pool } from '../../src/db.js';
-import { signWebhookPayload } from '../../src/security.js';
+import { clearRateLimitStore, signWebhookPayload } from '../../src/security.js';
 
 const OWNER_DB_URL = process.env.DATABASE_URL || 'postgresql://raghub:raghub@localhost:5432/raghub';
 const APP_DB_URL = process.env.APP_DATABASE_URL || 'postgresql://raghub_app:raghub-app-password@localhost:5432/raghub';
@@ -662,5 +662,76 @@ describe('PostgreSQL Kernel RLS, HTTP Auth/RBAC, & Audit Chain Integration', () 
         headers: { Authorization: `Bearer ${adminLogin.data.token}` }
       });
     }
+  });
+
+  it('should auto-select retrieval strategies and route specialist agents without bypassing department RLS', async () => {
+    clearRateLimitStore();
+    const opsLogin = await login('ops@acme.demo');
+    assert.equal(opsLogin.status, 200);
+
+    const agentsRes = await fetch(`${baseUrl}/rag/agents`, {
+      headers: { Authorization: `Bearer ${opsLogin.data.token}` }
+    });
+    assert.equal(agentsRes.status, 200);
+    const agentsList = (await agentsRes.json()) as Array<{ id: string }>;
+    assert.ok(agentsList.some(a => a.id === 'finance'));
+    assert.ok(agentsList.some(a => a.id === 'legal'));
+    assert.ok(agentsList.some(a => a.id === 'operations'));
+
+    // Auto routing on incident prompt in Operations -> Operations/SRE Agent
+    const opsAutoRes = await fetch(`${baseUrl}/rag/query`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${opsLogin.data.token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        question: 'What is our P1 Sev-1 incident war room SLA and failover protocol?',
+        departmentId: OPS_DEPT_ID,
+        searchMode: 'auto',
+        agentMode: 'auto'
+      })
+    });
+    assert.equal(opsAutoRes.status, 200);
+    const opsBody = (await opsAutoRes.json()) as {
+      routing: { autoRouted: boolean; resolvedMode: string };
+      agent: { id: string; autoRouted: boolean };
+    };
+    assert.equal(opsBody.routing.autoRouted, true);
+    assert.ok(['hybrid', 'vector', 'keyword'].includes(opsBody.routing.resolvedMode));
+    assert.equal(opsBody.agent.autoRouted, true);
+    assert.equal(opsBody.agent.id, 'operations');
+
+    // Cross-domain Finance question asked by Operations-only member:
+    // Routes persona to Finance Agent, emits advisory hint, and strictly enforces Operations-only RLS (zero Finance citations!)
+    const crossIntentRes = await fetch(`${baseUrl}/rag/query`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${opsLogin.data.token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        question: 'What are the domestic travel meal per diem and CFO spend approval budgets?',
+        departmentId: OPS_DEPT_ID,
+        searchMode: 'auto',
+        agentMode: 'auto'
+      })
+    });
+    assert.equal(crossIntentRes.status, 200);
+    const crossBody = (await crossIntentRes.json()) as {
+      agent: { id: string };
+      routing: { domainMismatchHint?: string | null };
+      citations: Array<{ title: string }>;
+    };
+    assert.equal(crossBody.agent.id, 'finance');
+    assert.match(crossBody.routing.domainMismatchHint || '', /strictly bounded to "Operations"/);
+    assert.equal(
+      crossBody.citations.some(c => c.title.includes('Corporate-Travel') || c.title.includes('Procurement')),
+      false,
+      'Finance documents must NEVER leak into Operations RLS boundary even when Finance Agent persona activates'
+    );
+
+    const adminLogin = await login('admin@acme.demo');
+    const analyticsRes = await fetch(`${baseUrl}/analytics`, {
+      headers: { Authorization: `Bearer ${adminLogin.data.token}` }
+    });
+    assert.equal(analyticsRes.status, 200);
+    const analyticsBody = (await analyticsRes.json()) as { agentBreakdown: Array<{ name: string; queryCount: number }> };
+    assert.ok(Array.isArray(analyticsBody.agentBreakdown));
+    assert.ok(analyticsBody.agentBreakdown.length >= 1);
   });
 });

@@ -87,7 +87,8 @@ auditRouter.get('/analytics', authenticate, async (req, res, next) => {
           guardrailBlocks30d: 0,
           avgGroundednessPct: null,
           feedbackSummary: { positive: 0, negative: 0, helpfulPct: 100 },
-          departmentBreakdown: []
+          departmentBreakdown: [],
+          agentBreakdown: []
         };
       }
 
@@ -191,6 +192,30 @@ auditRouter.get('/analytics', authenticate, async (req, res, next) => {
 
       const departmentBreakdown = (await client.query(deptSql, scopeParams)).rows;
 
+      const agentBreakdown = isTenantAdmin
+        ? (
+            await client.query<{ name: string; queryCount: number }>(
+              `SELECT COALESCE(metadata->>'agentName', 'Enterprise Knowledge Copilot') AS name,
+                      count(*)::int AS "queryCount"
+               FROM audit_events
+               WHERE tenant_id = $1 AND action = 'rag.query'
+               GROUP BY 1
+               ORDER BY "queryCount" DESC`,
+              [req.session!.tenantId]
+            )
+          ).rows
+        : (
+            await client.query<{ name: string; queryCount: number }>(
+              `SELECT COALESCE(metadata->>'agentName', 'Enterprise Knowledge Copilot') AS name,
+                      count(*)::int AS "queryCount"
+               FROM audit_events
+               WHERE tenant_id = $1 AND action = 'rag.query' AND (entity_id = ANY($2::text[]) OR actor_id = $3)
+               GROUP BY 1
+               ORDER BY "queryCount" DESC`,
+              [req.session!.tenantId, depts, req.session!.userId]
+            )
+          ).rows;
+
       return {
         metrics: {
           ...docStats.rows[0],
@@ -200,7 +225,8 @@ auditRouter.get('/analytics', authenticate, async (req, res, next) => {
         guardrailBlocks30d: Number(guardrailBlocks.rows[0]?.count || 0),
         avgGroundednessPct: groundingRes.rows[0]?.avgScore ?? null,
         feedbackSummary: { positive, negative, helpfulPct },
-        departmentBreakdown
+        departmentBreakdown,
+        agentBreakdown
       };
     });
     res.json(result);

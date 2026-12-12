@@ -28,7 +28,12 @@ export function buildOpenApiSpec(serverUrl = '/api') {
           properties: {
             question: { type: 'string', minLength: 3, maxLength: 4000 },
             departmentId: { type: 'string', format: 'uuid' },
-            searchMode: { type: 'string', enum: ['hybrid', 'vector', 'keyword'], default: 'hybrid' }
+            searchMode: { type: 'string', enum: ['auto', 'hybrid', 'vector', 'keyword'], default: 'auto' },
+            agentMode: {
+              type: 'string',
+              enum: ['auto', 'finance', 'legal', 'operations', 'hr', 'security', 'general'],
+              default: 'auto'
+            }
           }
         },
         Citation: {
@@ -52,6 +57,28 @@ export function buildOpenApiSpec(serverUrl = '/api') {
             generation: { type: 'string' },
             retrieval: { type: 'string' },
             searchMode: { type: 'string', enum: ['hybrid', 'vector', 'keyword'] },
+            routing: {
+              type: 'object',
+              properties: {
+                requestedMode: { type: 'string' },
+                resolvedMode: { type: 'string' },
+                autoRouted: { type: 'boolean' },
+                fallbackUsed: { type: 'boolean' },
+                reason: { type: 'string' },
+                domainMismatchHint: { type: 'string', nullable: true }
+              }
+            },
+            agent: {
+              type: 'object',
+              properties: {
+                id: { type: 'string' },
+                name: { type: 'string' },
+                shortLabel: { type: 'string' },
+                autoRouted: { type: 'boolean' },
+                confidencePct: { type: 'integer' },
+                reason: { type: 'string' }
+              }
+            },
             verification: {
               type: 'object',
               properties: {

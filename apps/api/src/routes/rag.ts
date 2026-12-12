@@ -6,6 +6,12 @@ import { audit, inTenantTransaction } from '../db.js';
 import { evaluateAnswerGroundedness, inspectPromptFirewall } from '../guardrails.js';
 import { embed, generateGroundedAnswer, getLlmRuntimeInfo, localEmbedding } from '../ingestion.js';
 import { incrementCounter } from '../metrics.js';
+import {
+  DOMAIN_AGENTS,
+  rerankCitations,
+  resolveDomainAgent,
+  resolveRetrievalStrategy
+} from '../router.js';
 import { rateLimit } from '../security.js';
 import { dispatchTenantWebhooks } from '../services/documents.js';
 
@@ -109,6 +115,17 @@ async function retrieveDepartmentCitations(
 
 export const ragRouter = Router();
 
+ragRouter.get('/rag/agents', authenticate, (_req, res) => {
+  res.json(
+    Object.values(DOMAIN_AGENTS).map(({ id, name, shortLabel, specialty }) => ({
+      id,
+      name,
+      shortLabel,
+      specialty
+    }))
+  );
+});
+
 ragRouter.post(
   '/rag/query',
   rateLimit('rag-query', 60, 60_000),
@@ -120,7 +137,8 @@ ragRouter.post(
         .object({
           question: z.string().min(3).max(4_000),
           departmentId: z.string().uuid(),
-          searchMode: z.enum(['hybrid', 'vector', 'keyword']).default('hybrid')
+          searchMode: z.enum(['auto', 'hybrid', 'vector', 'keyword']).default('auto'),
+          agentMode: z.enum(['auto', 'finance', 'legal', 'operations', 'hr', 'security', 'general']).default('auto')
         })
         .parse(req.body);
 
@@ -133,7 +151,8 @@ ragRouter.post(
         await inTenantTransaction(req.session!, client =>
           audit(client, req.session!, 'security.guardrail_blocked', 'department', body.departmentId, {
             matchedRules: firewall.matchedRules,
-            searchMode: body.searchMode
+            searchMode: body.searchMode,
+            agentMode: body.agentMode
           })
         );
         void dispatchTenantWebhooks(req.session!.tenantId, 'security.guardrail_blocked', {
@@ -151,30 +170,67 @@ ragRouter.post(
       const providerEmbedding = await embed([firewall.sanitizedQuestion]);
       const questionEmbedding = providerEmbedding?.[0] ?? localEmbedding(firewall.sanitizedQuestion);
 
-      const citations = await inTenantTransaction(req.session!, client =>
-        retrieveDepartmentCitations(
+      const routed = await inTenantTransaction(req.session!, async client => {
+        const deptRes = await client.query<{ name: string }>(
+          'SELECT name FROM departments WHERE id = $1 AND tenant_id = $2',
+          [body.departmentId, req.session!.tenantId]
+        );
+        const departmentName = deptRes.rows[0]?.name || 'Department';
+        const agent = resolveDomainAgent(firewall.sanitizedQuestion, body.agentMode, departmentName);
+        let routing = resolveRetrievalStrategy(firewall.sanitizedQuestion, body.searchMode);
+
+        let candidates = await retrieveDepartmentCitations(
           client,
           req.session!.tenantId,
           body.departmentId,
           firewall.sanitizedQuestion,
           questionEmbedding,
-          body.searchMode,
-          5
-        )
-      );
+          routing.resolvedMode,
+          12
+        );
 
+        // Adaptive safeguard: if strict AND lexical query misses in auto mode, transparently escalate to Hybrid RRF
+        if (routing.autoRouted && routing.resolvedMode === 'keyword' && candidates.length === 0) {
+          routing = {
+            ...routing,
+            resolvedMode: 'hybrid',
+            fallbackUsed: true,
+            reason: `${routing.reason} -> escalated to Hybrid RRF after 0 strict lexical hits`
+          };
+          candidates = await retrieveDepartmentCitations(
+            client,
+            req.session!.tenantId,
+            body.departmentId,
+            firewall.sanitizedQuestion,
+            questionEmbedding,
+            'hybrid',
+            12
+          );
+        }
+
+        const citations = rerankCitations(firewall.sanitizedQuestion, candidates, agent.id, 5);
+        return { departmentName, agent, routing, citations };
+      });
+
+      const { agent, routing, citations } = routed;
       incrementCounter('ragQueries');
-      const generated = await generateGroundedAnswer(firewall.sanitizedQuestion, citations);
+      const generated = await generateGroundedAnswer(firewall.sanitizedQuestion, citations, agent.systemPrompt);
       const finalAnswer =
         generated ??
         (citations.length
-          ? `Authorized evidence (LLM unavailable): ${citations.map((c, idx) => `[${idx + 1}] ${c.text}`).join(' ')}`
+          ? `Authorized evidence (${agent.shortLabel}): ${citations.map((c, idx) => `[${idx + 1}] ${c.text}`).join(' ')}`
           : 'No authorized material was found in this department.');
       const verification = evaluateAnswerGroundedness(finalAnswer, citations);
 
       await inTenantTransaction(req.session!, client =>
         audit(client, req.session!, 'rag.query', 'department', body.departmentId, {
-          searchMode: body.searchMode,
+          requestedSearchMode: routing.requestedMode,
+          searchMode: routing.resolvedMode,
+          autoRoutedRetrieval: routing.autoRouted,
+          retrievalReason: routing.reason,
+          agentId: agent.id,
+          agentName: agent.name,
+          agentAutoRouted: agent.autoRouted,
           retrieval: providerEmbedding ? 'provider-pgvector' : 'local-pgvector',
           results: citations.length,
           groundednessPct: verification.scorePct,
@@ -185,19 +241,22 @@ ragRouter.post(
 
       const llm = getLlmRuntimeInfo();
       const retrievalDescription =
-        body.searchMode === 'hybrid'
+        routing.resolvedMode === 'hybrid'
           ? providerEmbedding
-            ? 'Hybrid RRF (OpenAI pgvector dense + PostgreSQL lexical text-search)'
-            : 'Hybrid RRF (pgvector cosine + PostgreSQL tsvector lexical)'
-          : body.searchMode === 'vector'
+            ? 'Adaptive Hybrid RRF + Reranker (OpenAI pgvector + PostgreSQL lexical)'
+            : 'Adaptive Hybrid RRF + Reranker (pgvector cosine + PostgreSQL tsvector)'
+          : routing.resolvedMode === 'vector'
           ? providerEmbedding
-            ? 'Dense pgvector cosine similarity (OpenAI)'
-            : 'Dense pgvector cosine similarity'
-          : 'PostgreSQL full-text lexical ranking (tsvector / websearch_to_tsquery)';
+            ? 'Dense pgvector cosine similarity + Reranker (OpenAI)'
+            : 'Dense pgvector cosine similarity + Reranker'
+          : 'PostgreSQL full-text lexical ranking + Reranker (tsvector)';
 
       void dispatchTenantWebhooks(req.session!.tenantId, 'copilot.query', {
         departmentId: body.departmentId,
-        searchMode: body.searchMode,
+        searchMode: routing.resolvedMode,
+        requestedSearchMode: routing.requestedMode,
+        agentId: agent.id,
+        agentName: agent.name,
         citationsCount: citations.length,
         groundednessPct: verification.scorePct
       });
@@ -211,12 +270,31 @@ ragRouter.post(
         answer: finalAnswer,
         citations,
         generation: generated
-          ? `${llm.provider} (${llm.model}) grounded generation`
+          ? `${agent.shortLabel} · ${llm.provider} (${llm.model})`
           : citations.length
-          ? 'Authorized retrieval fallback'
-          : 'No matching department knowledge',
+          ? `${agent.shortLabel} · Authorized retrieval fallback`
+          : `${agent.shortLabel} · No matching department knowledge`,
         retrieval: retrievalDescription,
-        searchMode: body.searchMode,
+        searchMode: routing.resolvedMode,
+        routing: {
+          requestedMode: routing.requestedMode,
+          resolvedMode: routing.resolvedMode,
+          autoRouted: routing.autoRouted,
+          fallbackUsed: routing.fallbackUsed,
+          reason: routing.reason,
+          signals: routing.signals,
+          domainMismatchHint: agent.domainMismatchHint
+        },
+        agent: {
+          id: agent.id,
+          name: agent.name,
+          shortLabel: agent.shortLabel,
+          specialty: agent.specialty,
+          autoRouted: agent.autoRouted,
+          confidencePct: agent.confidencePct,
+          matchedSignals: agent.matchedSignals,
+          reason: agent.reason
+        },
         verification,
         dlpNotice
       });
@@ -306,15 +384,29 @@ ragRouter.post(
         for (const item of evalCases) {
           const startedAt = Date.now();
           const qEmb = localEmbedding(item.question);
-          const retrieved = await retrieveDepartmentCitations(
+          const evalStrategy = resolveRetrievalStrategy(item.question, 'auto');
+          let candidates = await retrieveDepartmentCitations(
             client,
             req.session!.tenantId,
             body.departmentId,
             item.question,
             qEmb,
-            'hybrid',
-            5
+            evalStrategy.resolvedMode,
+            10
           );
+          if (evalStrategy.resolvedMode === 'keyword' && !candidates.length) {
+            candidates = await retrieveDepartmentCitations(
+              client,
+              req.session!.tenantId,
+              body.departmentId,
+              item.question,
+              qEmb,
+              'hybrid',
+              10
+            );
+          }
+          const evalAgent = resolveDomainAgent(item.question, 'auto', departmentName);
+          const retrieved = rerankCitations(item.question, candidates, evalAgent.id, 5);
           const latencyMs = Math.max(1, Date.now() - startedAt);
           const matchedIndex = item.expectedDocId
             ? retrieved.findIndex(r => r.documentId === item.expectedDocId)

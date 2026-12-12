@@ -624,7 +624,13 @@ export function handleSandboxApi(path: string, token?: string, options?: Request
         name: dept.name,
         documentCount: SANDBOX_DOCUMENTS.filter(d => d.departmentId === dept.id).length,
         queryCount: dept.name === 'Operations' ? 540 : dept.name === 'Finance & Accounting' ? 410 : dept.name === 'Legal & Compliance' ? 320 : 150
-      }))
+      })),
+      agentBreakdown: [
+        { name: 'Operations & SRE Incident Agent', queryCount: 540 },
+        { name: 'Finance & Treasury Agent', queryCount: 410 },
+        { name: 'Legal & Compliance Counsel Agent', queryCount: 320 },
+        { name: 'People & HR Policy Agent', queryCount: 150 }
+      ]
     };
   }
 
@@ -864,6 +870,18 @@ export function handleSandboxApi(path: string, token?: string, options?: Request
     };
   }
 
+  // Knowledge Intelligence Agents Catalog
+  if (basePath === '/rag/agents') {
+    return [
+      { id: 'finance', name: 'Finance & Treasury Agent', shortLabel: 'Finance Agent', specialty: 'Spend approvals & per-diem thresholds' },
+      { id: 'legal', name: 'Legal & Compliance Counsel Agent', shortLabel: 'Legal Agent', specialty: 'Contracts, MSA, GDPR & IP terms' },
+      { id: 'operations', name: 'Operations & SRE Incident Agent', shortLabel: 'Ops & SRE Agent', specialty: 'Incident runbooks & SLA/RTO' },
+      { id: 'hr', name: 'People & HR Policy Agent', shortLabel: 'HR Policy Agent', specialty: 'Benefits, stipends & conduct' },
+      { id: 'security', name: 'Zero-Trust Security & Audit Agent', shortLabel: 'Security Agent', specialty: 'RLS, SOC 2 & encryption' },
+      { id: 'general', name: 'Enterprise Knowledge Copilot', shortLabel: 'General Copilot', specialty: 'Cross-functional synthesis' }
+    ];
+  }
+
   // Knowledge Intelligence (RAG Query)
   if ((basePath === '/rag/query' || basePath === '/chat') && method === 'POST') {
     const rawQ = String(body.question || '');
@@ -881,10 +899,57 @@ export function handleSandboxApi(path: string, token?: string, options?: Request
     const deptId = body.departmentId || session.departments[0] || SANDBOX_DEPARTMENTS[0].id;
     const dept = SANDBOX_DEPARTMENTS.find(d => d.id === deptId) || SANDBOX_DEPARTMENTS[0];
 
+    const requestedMode = (body.searchMode || 'auto') as 'auto' | 'hybrid' | 'vector' | 'keyword';
+    const hasQuoted = /"[^"]{2,}"/.test(rawQ);
+    const hasCode = /\b(?:Sev-[0-9]|P[0-3]|MSA|SLA|GDPR|HIPAA|SOC\s*2)\b/.test(rawQ);
+    const isConceptual = /\b(?:explain|overview|how does|why|summarize|principles)\b/i.test(rawQ);
+    const resolvedMode: 'hybrid' | 'vector' | 'keyword' =
+      requestedMode !== 'auto'
+        ? requestedMode
+        : hasQuoted || (hasCode && !isConceptual && rawQ.split(/\s+/).length <= 6)
+        ? 'keyword'
+        : isConceptual && !hasCode
+        ? 'vector'
+        : 'hybrid';
+
+    const requestedAgent = (body.agentMode || 'auto') as 'auto' | 'finance' | 'legal' | 'operations' | 'hr' | 'security' | 'general';
+    const inferredAgent =
+      requestedAgent !== 'auto'
+        ? requestedAgent
+        : /\b(budget|financ|spend|diem|cfo|cost|capital)\b/.test(q)
+        ? 'finance'
+        : /\b(sla|contract|msa|legal|gdpr|ip)\b/.test(q)
+        ? 'legal'
+        : /\b(escalat|incident|p0|p1|sev-1|failover|runbook|rto|rpo)\b/.test(q)
+        ? 'operations'
+        : /\b(hr|stipend|employee|conduct|workplace)\b/.test(q)
+        ? 'hr'
+        : /\b(rls|security|zero trust|audit|merkle|dlp|encryption)\b/.test(q)
+        ? 'security'
+        : dept.name.toLowerCase().includes('finance')
+        ? 'finance'
+        : dept.name.toLowerCase().includes('legal')
+        ? 'legal'
+        : dept.name.toLowerCase().includes('human')
+        ? 'hr'
+        : dept.name.toLowerCase().includes('operations')
+        ? 'operations'
+        : 'general';
+
+    const agentMap = {
+      finance: { name: 'Finance & Treasury Agent', shortLabel: 'Finance Agent', specialty: 'Spend thresholds & budgets' },
+      legal: { name: 'Legal & Compliance Counsel Agent', shortLabel: 'Legal Agent', specialty: 'MSA, GDPR & contractual terms' },
+      operations: { name: 'Operations & SRE Incident Agent', shortLabel: 'Ops & SRE Agent', specialty: 'Incident SLAs & runbooks' },
+      hr: { name: 'People & HR Policy Agent', shortLabel: 'HR Policy Agent', specialty: 'Employee stipends & workplace policy' },
+      security: { name: 'Zero-Trust Security & Audit Agent', shortLabel: 'Security Agent', specialty: 'RLS & SOC 2 governance' },
+      general: { name: 'Enterprise Knowledge Copilot', shortLabel: 'General Copilot', specialty: 'Cross-functional synthesis' }
+    } as const;
+    const chosenAgent = agentMap[inferredAgent];
+
     const relevantDocs = SANDBOX_DOCUMENTS.filter(d => d.departmentId === deptId);
     const doc = relevantDocs[0] || SANDBOX_DOCUMENTS[0];
 
-    let answer = `According to the sovereign knowledge base for **${dept.name}**, ${doc.summary} [1]`;
+    let answer = `According to the sovereign knowledge base for **${dept.name}** (${chosenAgent.shortLabel}), ${doc.summary} [1]`;
     if (q.includes('escalat') || q.includes('incident') || q.includes('p0') || q.includes('p1')) {
       answer = `Under **${dept.name}** protocol, P1 incidents trigger PagerDuty on-call dispatch within 3 minutes. Primary database cluster failover uses Patroni with Raft consensus (RPO < 5 seconds, RTO < 90 seconds). [1]`;
     } else if (q.includes('sla') || q.includes('contract') || q.includes('msa') || q.includes('legal')) {
@@ -905,12 +970,39 @@ export function handleSandboxApi(path: string, token?: string, options?: Request
           score: 0.94,
           vectorScore: 0.92,
           textScore: 0.96,
-          matchType: body.searchMode || 'hybrid'
+          rerankScore: 0.97,
+          matchType: resolvedMode
         }
       ],
-      generation: 'Groq Hardware-Accelerated (qwen/qwen3.8-27b)',
-      retrieval: 'PostgreSQL 16 pgvector HNSW Cosine (<=>) + TSVector Hybrid RRF',
-      searchMode: body.searchMode || 'hybrid',
+      generation: `${chosenAgent.shortLabel} · Groq Hardware-Accelerated (qwen/qwen3.8-27b)`,
+      retrieval: `Adaptive ${resolvedMode.toUpperCase()} + Reranker (pgvector HNSW + tsvector)`,
+      searchMode: resolvedMode,
+      routing: {
+        requestedMode,
+        resolvedMode,
+        autoRouted: requestedMode === 'auto',
+        fallbackUsed: false,
+        reason:
+          requestedMode === 'auto'
+            ? resolvedMode === 'keyword'
+              ? 'Lexical precision selected for exact identifier/clause match'
+              : resolvedMode === 'vector'
+              ? 'Dense semantic cosine selected for conceptual prompt'
+              : 'Hybrid RRF + Reranker selected for multi-concept policy query'
+            : `Manual ${resolvedMode} retrieval selected`,
+        signals: [resolvedMode],
+        domainMismatchHint: null
+      },
+      agent: {
+        id: inferredAgent,
+        name: chosenAgent.name,
+        shortLabel: chosenAgent.shortLabel,
+        specialty: chosenAgent.specialty,
+        autoRouted: requestedAgent === 'auto',
+        confidencePct: 92,
+        matchedSignals: [],
+        reason: requestedAgent === 'auto' ? `Auto-routed to ${chosenAgent.name}` : `Explicit ${chosenAgent.shortLabel} mode`
+      },
       verification: {
         scorePct: 96,
         status: 'verified',

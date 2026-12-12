@@ -688,4 +688,104 @@ describe('Enterprise Differentiators: DLP Governance, Groundedness, PoC Benchmar
     assert.match(pricingHtml, /Enterprise ROI &amp; Deployment Sizing Estimator/);
     assert.match(pricingHtml, /Recommended Architecture Tier/);
   });
+
+  it('should support Adaptive Auto retrieval routing and specialist domain agents in UI and Sandbox', () => {
+    const adaptiveChatHtml = renderToStaticMarkup(
+      React.createElement(ChatTab, {
+        role: 'member',
+        currentDept: { id: 'd1', name: 'Operations' },
+        documents: [],
+        chatHistory: [
+          {
+            id: 'a2',
+            sender: 'assistant',
+            text: 'Capital expenditures exceeding $50,000 require CFO sign-off. [1]',
+            generation: 'Finance Agent · Groq',
+            timestamp: '10:05 AM',
+            agent: {
+              id: 'finance',
+              name: 'Finance & Treasury Agent',
+              shortLabel: 'Finance Agent',
+              specialty: 'Spend approvals & budgets',
+              autoRouted: true,
+              confidencePct: 92,
+              matchedSignals: ['cfo', 'budget'],
+              reason: 'Detected Finance Agent signals'
+            },
+            routing: {
+              requestedMode: 'auto',
+              resolvedMode: 'hybrid',
+              autoRouted: true,
+              fallbackUsed: false,
+              reason: 'Hybrid RRF + Reranker selected',
+              signals: ['hybrid'],
+              domainMismatchHint: 'Scoped strictly to Operations boundary.'
+            }
+          }
+        ],
+        question: '',
+        setQuestion: () => {},
+        searchMode: 'auto',
+        setSearchMode: () => {},
+        agentMode: 'auto',
+        setAgentMode: () => {},
+        isQuerying: false,
+        copiedId: null,
+        onAskQuestion: () => {},
+        onClearChat: () => {},
+        onExportChat: () => {},
+        onCopyAnswer: () => {},
+        onExportAnswerMarkdown: () => {},
+        onFeedback: () => {},
+        onOpenBriefing: () => {},
+        onSwitchTab: () => {},
+        onOpenQuickTool: () => {}
+      })
+    );
+    assert.match(adaptiveChatHtml, /Auto \(Adaptive\)/);
+    assert.match(adaptiveChatHtml, /Auto Agent Router/);
+    assert.match(adaptiveChatHtml, /Finance &amp; Treasury Agent/);
+    assert.match(adaptiveChatHtml, /Auto: Finance Agent/);
+    assert.match(adaptiveChatHtml, /Auto → hybrid/);
+    assert.match(adaptiveChatHtml, /Scoped strictly to Operations boundary/);
+
+    const agentsCatalog = handleSandboxApi('/rag/agents', 'sandbox_admin') as Array<{ id: string }>;
+    assert.ok(agentsCatalog.some(a => a.id === 'finance'));
+
+    const financeRes = handleSandboxApi('/rag/query', 'sandbox_admin', {
+      method: 'POST',
+      body: JSON.stringify({
+        question: 'What is our CFO capital budget approval threshold?',
+        departmentId: '00000000-0000-0000-0000-000000000013',
+        searchMode: 'auto',
+        agentMode: 'auto'
+      })
+    });
+    assert.equal(financeRes.agent.id, 'finance');
+    assert.equal(financeRes.routing.autoRouted, true);
+
+    const legalConceptualRes = handleSandboxApi('/rag/query', 'sandbox_admin', {
+      method: 'POST',
+      body: JSON.stringify({
+        question: 'Explain the principles behind our confidentiality and privacy overview',
+        departmentId: '00000000-0000-0000-0000-000000000012',
+        searchMode: 'auto',
+        agentMode: 'auto'
+      })
+    });
+    assert.equal(legalConceptualRes.agent.id, 'legal');
+    assert.equal(legalConceptualRes.routing.resolvedMode, 'vector');
+
+    const exactQuoteRes = handleSandboxApi('/rag/query', 'sandbox_admin', {
+      method: 'POST',
+      body: JSON.stringify({
+        question: 'Lookup "Right to Erasure" GDPR clause',
+        departmentId: '00000000-0000-0000-0000-000000000012',
+        searchMode: 'auto',
+        agentMode: 'auto'
+      })
+    });
+    assert.equal(exactQuoteRes.agent.id, 'legal');
+    assert.equal(exactQuoteRes.routing.resolvedMode, 'keyword');
+  });
 });

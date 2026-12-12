@@ -44,6 +44,12 @@ export function buildAnswerMarkdown(msg: ChatMessage, companyName: string, depar
   md += `- **Organization:** ${companyName}\n`;
   md += `- **Department Scope:** ${departmentName}\n`;
   md += `- **Timestamp:** ${formattedTime}\n`;
+  if (msg.agent) {
+    md += `- **Specialized Agent:** ${msg.agent.name} (${msg.agent.autoRouted ? `Auto-Routed, ${msg.agent.confidencePct}%` : 'Explicit'})\n`;
+  }
+  if (msg.routing) {
+    md += `- **Adaptive Retrieval:** ${msg.routing.resolvedMode.toUpperCase()} (${msg.routing.reason})\n`;
+  }
   if (msg.verification) {
     md += `- **Groundedness Score:** ${msg.verification.scorePct}% (${msg.verification.status.toUpperCase()} — ${msg.verification.supportedStatements}/${msg.verification.totalStatements} verified claims)\n`;
   }
@@ -104,7 +110,12 @@ export function buildChatTranscriptMarkdown(
   ];
 
   messages.forEach(m => {
-    lines.push(`### ${m.sender === 'user' ? 'User Question' : 'Grounded Assistant Response'} (${m.timestamp})`);
+    const label =
+      m.sender === 'user' ? 'User Question' : m.agent ? `${m.agent.name} Response` : 'Grounded Assistant Response';
+    lines.push(`### ${label} (${m.timestamp})`);
+    if (m.routing) {
+      lines.push(`*Retrieval Strategy:* ${m.routing.resolvedMode.toUpperCase()} — ${m.routing.reason}\n`);
+    }
     lines.push(m.text);
     if (m.citations && m.citations.length > 0) {
       lines.push(`\n**Verified Evidence Sources:**`);

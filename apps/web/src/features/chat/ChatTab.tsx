@@ -22,7 +22,15 @@ import {
 } from 'lucide-react';
 import { formatBytes } from '../../lib/export';
 import { canUserPerform } from '../../lib/rbac';
-import type { ChatMessage, Department, DocumentItem, Role, WorkspaceTabKey } from '../../types/domain';
+import type {
+  AgentMode,
+  ChatMessage,
+  Department,
+  DocumentItem,
+  Role,
+  SearchMode,
+  WorkspaceTabKey
+} from '../../types/domain';
 
 interface ChatTabProps {
   role?: Role;
@@ -31,8 +39,10 @@ interface ChatTabProps {
   chatHistory: ChatMessage[];
   question: string;
   setQuestion: (q: string) => void;
-  searchMode: 'hybrid' | 'vector' | 'keyword';
-  setSearchMode: (m: 'hybrid' | 'vector' | 'keyword') => void;
+  searchMode: SearchMode;
+  setSearchMode: (m: SearchMode) => void;
+  agentMode?: AgentMode;
+  setAgentMode?: (a: AgentMode) => void;
   isQuerying: boolean;
   copiedId: string | null;
   onAskQuestion: (e?: FormEvent, customPrompt?: string) => void;
@@ -55,6 +65,8 @@ export function ChatTab({
   setQuestion,
   searchMode,
   setSearchMode,
+  agentMode = 'auto',
+  setAgentMode,
   isQuerying,
   copiedId,
   onAskQuestion,
@@ -220,8 +232,30 @@ export function ChatTab({
                   <div className="chat-avatar">{msg.sender === 'assistant' ? <Bot size={18} /> : <Users size={16} />}</div>
                   <div className="chat-bubble-content">
                     <div className="chat-meta">
-                      <span className="sender-name">{msg.sender === 'assistant' ? 'Enterprise Copilot' : 'You'}</span>
+                      <span className="sender-name">{msg.sender === 'assistant' ? msg.agent?.name || 'Enterprise Copilot' : 'You'}</span>
                       <span className="timestamp">{msg.timestamp}</span>
+                      {msg.agent && (
+                        <span
+                          className={`agent-badge-pill ${msg.agent.id}`}
+                          title={`${msg.agent.reason} (${msg.agent.confidencePct}% confidence)`}
+                        >
+                          <Bot size={11} />
+                          <span>
+                            {msg.agent.autoRouted ? `Auto: ${msg.agent.shortLabel}` : msg.agent.shortLabel}
+                          </span>
+                        </span>
+                      )}
+                      {msg.routing && (
+                        <span
+                          className="route-pill"
+                          title={`${msg.routing.reason}${msg.routing.fallbackUsed ? ' (with automatic hybrid safety fallback)' : ''}`}
+                        >
+                          <Zap size={11} />
+                          <span>
+                            {msg.routing.autoRouted ? `Auto → ${msg.routing.resolvedMode}` : msg.routing.resolvedMode}
+                          </span>
+                        </span>
+                      )}
                       {msg.generation && <span className="model-tag">{msg.generation}</span>}
                       {msg.verification && (
                         <span
@@ -241,6 +275,13 @@ export function ChatTab({
                       <div className="dlp-egress-notice">
                         <ShieldCheck size={13} />
                         <span>{msg.dlpNotice}</span>
+                      </div>
+                    )}
+
+                    {msg.routing?.domainMismatchHint && (
+                      <div className="domain-advisory-note">
+                        <AlertTriangle size={13} />
+                        <span>{msg.routing.domainMismatchHint}</span>
                       </div>
                     )}
 
@@ -363,32 +404,65 @@ export function ChatTab({
 
           {canQuery && (
             <>
-              <div className="search-mode-selector">
-                <span className="search-mode-label">Retrieval Technique:</span>
-                <button
-                  type="button"
-                  className={`mode-pill ${searchMode === 'hybrid' ? 'active' : ''}`}
-                  onClick={() => setSearchMode('hybrid')}
-                  title="Hybrid search combines dense pgvector semantic embeddings with PostgreSQL full-text tsvector rank using Reciprocal Rank Fusion (k=60)"
-                >
-                  <Sparkles size={12} /> Hybrid Search (RRF) <span className="recommended-tag">Recommended</span>
-                </button>
-                <button
-                  type="button"
-                  className={`mode-pill ${searchMode === 'vector' ? 'active' : ''}`}
-                  onClick={() => setSearchMode('vector')}
-                  title="Dense 1536-dimensional vector embedding cosine similarity"
-                >
-                  <Zap size={12} /> Dense Vector (Cosine)
-                </button>
-                <button
-                  type="button"
-                  className={`mode-pill ${searchMode === 'keyword' ? 'active' : ''}`}
-                  onClick={() => setSearchMode('keyword')}
-                  title="PostgreSQL English tsvector / websearch_to_tsquery lexical match"
-                >
-                  <Search size={12} /> Full-Text Lexical
-                </button>
+              <div className="composer-controls-bar">
+                <div className="search-mode-selector">
+                  <span className="search-mode-label">Retrieval:</span>
+                  <button
+                    type="button"
+                    className={`mode-pill ${searchMode === 'auto' ? 'active' : ''}`}
+                    onClick={() => setSearchMode('auto')}
+                    title="Adaptive RAG Router automatically picks Lexical, Dense Vector, or Hybrid RRF + Reranking based on prompt cues"
+                  >
+                    <Sparkles size={12} /> Auto (Adaptive) <span className="recommended-tag">Best</span>
+                  </button>
+                  <button
+                    type="button"
+                    className={`mode-pill ${searchMode === 'hybrid' ? 'active' : ''}`}
+                    onClick={() => setSearchMode('hybrid')}
+                    title="Hybrid search combines dense pgvector semantic embeddings with PostgreSQL full-text tsvector rank using Reciprocal Rank Fusion (k=60)"
+                  >
+                    Hybrid RRF
+                  </button>
+                  <button
+                    type="button"
+                    className={`mode-pill ${searchMode === 'vector' ? 'active' : ''}`}
+                    onClick={() => setSearchMode('vector')}
+                    title="Dense 1536-dimensional vector embedding cosine similarity"
+                  >
+                    <Zap size={12} /> Dense Vector
+                  </button>
+                  <button
+                    type="button"
+                    className={`mode-pill ${searchMode === 'keyword' ? 'active' : ''}`}
+                    onClick={() => setSearchMode('keyword')}
+                    title="PostgreSQL English tsvector / websearch_to_tsquery lexical match"
+                  >
+                    <Search size={12} /> Lexical
+                  </button>
+                </div>
+
+                {setAgentMode && (
+                  <div className="agent-selector-wrap">
+                    <label htmlFor="chat-agent-select" className="search-mode-label">
+                      Specialist Agent:
+                    </label>
+                    <select
+                      id="chat-agent-select"
+                      className="agent-select-inline"
+                      value={agentMode}
+                      onChange={e => setAgentMode(e.target.value as AgentMode)}
+                      title="Route prompts automatically to a specialized domain persona (Finance, Legal, Ops/SRE, HR, Security) or select explicitly"
+                    >
+                      <option value="auto">Auto Agent Router</option>
+                      <option value="finance">Finance &amp; Treasury Agent</option>
+                      <option value="legal">Legal &amp; Compliance Agent</option>
+                      <option value="operations">Operations &amp; SRE Agent</option>
+                      <option value="hr">People &amp; HR Policy Agent</option>
+                      <option value="security">Zero-Trust Security Agent</option>
+                      <option value="general">General Enterprise Copilot</option>
+                    </select>
+                  </div>
+                )}
               </div>
 
               <form onSubmit={onAskQuestion} className="chat-input-bar">
@@ -429,7 +503,11 @@ export function ChatTab({
             </div>
             <div className="rail-stat-row">
               <span>Retrieval Engine</span>
-              <small>Hybrid RRF + DLP Shield</small>
+              <small>Adaptive RRF + Reranker</small>
+            </div>
+            <div className="rail-stat-row">
+              <span>Active Agent Mode</span>
+              <small>{agentMode === 'auto' ? 'Auto Domain Router' : agentMode}</small>
             </div>
           </div>
 
