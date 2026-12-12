@@ -51,7 +51,17 @@ export function buildOpenApiSpec(serverUrl = '/api') {
             citations: { type: 'array', items: { $ref: '#/components/schemas/Citation' } },
             generation: { type: 'string' },
             retrieval: { type: 'string' },
-            searchMode: { type: 'string', enum: ['hybrid', 'vector', 'keyword'] }
+            searchMode: { type: 'string', enum: ['hybrid', 'vector', 'keyword'] },
+            verification: {
+              type: 'object',
+              properties: {
+                scorePct: { type: 'integer' },
+                status: { type: 'string', enum: ['verified', 'partial', 'unverified'] },
+                supportedStatements: { type: 'integer' },
+                totalStatements: { type: 'integer' }
+              }
+            },
+            dlpNotice: { type: 'string', nullable: true }
           }
         }
       }
@@ -180,9 +190,16 @@ export function buildOpenApiSpec(serverUrl = '/api') {
               description: 'Grounded answer and verified citations',
               content: { 'application/json': { schema: { $ref: '#/components/schemas/RagQueryResponse' } } }
             },
+            '400': { description: 'Blocked by DLP prompt-injection firewall' },
             '403': { description: 'Department boundary or RBAC denied' },
             '429': { description: 'Rate limit exceeded' }
           }
+        }
+      },
+      '/rag/evaluate': {
+        post: {
+          summary: 'Run automated PoC retrieval, groundedness, DLP firewall, and Kernel RLS benchmark',
+          responses: { '200': { description: 'Evaluation scorecard' }, '403': { description: 'Forbidden' } }
         }
       },
       '/simulator/probe': {

@@ -24,7 +24,21 @@ export const SANDBOX_DEPARTMENTS = [
   { id: '00000000-0000-0000-0000-000000000014', name: 'Human Resources', authorized: true }
 ];
 
-export const SANDBOX_DOCUMENTS = [
+export const SANDBOX_DOCUMENTS: Array<{
+  id: string;
+  title: string;
+  summary: string;
+  mimeType: string;
+  departmentId: string;
+  classification: 'public' | 'internal' | 'confidential' | 'restricted';
+  status: 'processing' | 'ready';
+  byteSize: number;
+  updatedAt: string;
+  content: string;
+  dlpMode: 'redact' | 'audit' | 'strict';
+  dlpRedactionsCount: number;
+  dlpFindings: Array<{ category: 'secret_key' | 'ssn_gov_id' | 'payment_card' | 'email' | 'phone'; label: string; severity: 'medium' | 'high' | 'critical'; count: number }>;
+}> = [
   {
     id: 'doc-ops-01',
     title: 'Standard Operating Procedures & Multi-Region Incident Escalation Runbook',
@@ -35,7 +49,10 @@ export const SANDBOX_DOCUMENTS = [
     status: 'ready' as const,
     byteSize: 142850,
     updatedAt: new Date(Date.now() - 3600000 * 4).toISOString(),
-    content: 'Operations Incident Response Runbook. Severity 1 incidents trigger immediate PagerDuty on-call dispatch within 3 minutes. Primary database cluster failover uses Patroni with Raft consensus. RPO target is < 5 seconds; RTO is < 90 seconds. All system health metrics are streamed to Prometheus and SRE dashboards.'
+    content: 'Operations Incident Response Runbook. Severity 1 incidents trigger immediate PagerDuty on-call dispatch within 3 minutes. Primary database cluster failover uses Patroni with Raft consensus. RPO target is < 5 seconds; RTO is < 90 seconds. All system health metrics are streamed to Prometheus and SRE dashboards.',
+    dlpMode: 'redact',
+    dlpRedactionsCount: 0,
+    dlpFindings: []
   },
   {
     id: 'doc-legal-01',
@@ -47,7 +64,10 @@ export const SANDBOX_DOCUMENTS = [
     status: 'ready' as const,
     byteSize: 284100,
     updatedAt: new Date(Date.now() - 3600000 * 24).toISOString(),
-    content: 'Master Services Agreement Section 4.2: Data Sovereignty and RLS Boundary Guarantees. Customer data is cryptographically isolated using PostgreSQL Row-Level Security. Vendor warrants 99.95% monthly uptime. Vendor will not train foundational models on Customer proprietary prompts or embeddings without explicit contractual consent.'
+    content: 'Master Services Agreement Section 4.2: Data Sovereignty and RLS Boundary Guarantees. Customer data is cryptographically isolated using PostgreSQL Row-Level Security. Vendor warrants 99.95% monthly uptime. Vendor will not train foundational models on Customer proprietary prompts or embeddings without explicit contractual consent.',
+    dlpMode: 'redact',
+    dlpRedactionsCount: 1,
+    dlpFindings: [{ category: 'email', label: 'Personal / Corporate Email', severity: 'medium', count: 1 }]
   },
   {
     id: 'doc-finance-01',
@@ -59,7 +79,10 @@ export const SANDBOX_DOCUMENTS = [
     status: 'ready' as const,
     byteSize: 512000,
     updatedAt: new Date(Date.now() - 3600000 * 12).toISOString(),
-    content: 'Q4 Financial Projection & Spend Authorization Matrix. Capital expenditures exceeding $50,000 require dual approval from the Chief Financial Officer and General Counsel. Departmental operating budgets for AI infrastructure are capped at 4.5% of gross revenue.'
+    content: 'Q4 Financial Projection & Spend Authorization Matrix. Capital expenditures exceeding $50,000 require dual approval from the Chief Financial Officer and General Counsel. Departmental operating budgets for AI infrastructure are capped at 4.5% of gross revenue.',
+    dlpMode: 'redact',
+    dlpRedactionsCount: 2,
+    dlpFindings: [{ category: 'ssn_gov_id', label: 'SSN / Tax Identifier', severity: 'high', count: 2 }]
   },
   {
     id: 'doc-hr-01',
@@ -71,7 +94,10 @@ export const SANDBOX_DOCUMENTS = [
     status: 'ready' as const,
     byteSize: 98400,
     updatedAt: new Date(Date.now() - 3600000 * 48).toISOString(),
-    content: 'Human Resources Workplace Charter. Acme Corporation is committed to workplace equity and psychological safety. All full-time employees are eligible for an annual remote development stipend of $2,000. Performance reviews occur biannually in June and December.'
+    content: 'Human Resources Workplace Charter. Acme Corporation is committed to workplace equity and psychological safety. All full-time employees are eligible for an annual remote development stipend of $2,000. Performance reviews occur biannually in June and December.',
+    dlpMode: 'redact',
+    dlpRedactionsCount: 0,
+    dlpFindings: []
   }
 ];
 
@@ -575,6 +601,8 @@ export function handleSandboxApi(path: string, token?: string, options?: Request
   }
 
   if (basePath === '/analytics') {
+    const dlpRedactionsTotal = SANDBOX_DOCUMENTS.reduce((sum, d) => sum + (d.dlpRedactionsCount || 0), 0);
+    const dlpFlaggedDocs = SANDBOX_DOCUMENTS.filter(d => (d.dlpFindings?.length || 0) > 0).length;
     return {
       metrics: {
         totalDocs: SANDBOX_DOCUMENTS.length,
@@ -584,20 +612,19 @@ export function handleSandboxApi(path: string, token?: string, options?: Request
         internalDocs: SANDBOX_DOCUMENTS.filter(d => d.classification === 'internal').length,
         confidentialDocs: SANDBOX_DOCUMENTS.filter(d => d.classification === 'confidential').length,
         restrictedDocs: SANDBOX_DOCUMENTS.filter(d => d.classification === 'restricted').length,
-        publicDocs: SANDBOX_DOCUMENTS.filter(d => d.classification === 'public').length
+        publicDocs: SANDBOX_DOCUMENTS.filter(d => d.classification === 'public').length,
+        dlpRedactionsTotal,
+        dlpFlaggedDocs
       },
       queries7d: 1420,
-      p50LatencyMs: 42,
-      p95LatencyMs: 118,
-      p99LatencyMs: 184,
-      totalQueries30d: 8420,
-      blockedCrossBoundaryAttempts: 14,
-      departmentBreakdown: [
-        { name: 'Operations', queryCount: 3420, documentCount: 8 },
-        { name: 'Finance & Accounting', queryCount: 2210, documentCount: 6 },
-        { name: 'Legal & Compliance', queryCount: 1890, documentCount: 5 },
-        { name: 'Human Resources', queryCount: 900, documentCount: 5 }
-      ]
+      guardrailBlocks30d: 4,
+      avgGroundednessPct: 95,
+      feedbackSummary: { positive: 38, negative: 1, helpfulPct: 97 },
+      departmentBreakdown: SANDBOX_DEPARTMENTS.map(dept => ({
+        name: dept.name,
+        documentCount: SANDBOX_DOCUMENTS.filter(d => d.departmentId === dept.id).length,
+        queryCount: dept.name === 'Operations' ? 540 : dept.name === 'Finance & Accounting' ? 410 : dept.name === 'Legal & Compliance' ? 320 : 150
+      }))
     };
   }
 
@@ -839,22 +866,34 @@ export function handleSandboxApi(path: string, token?: string, options?: Request
 
   // Knowledge Intelligence (RAG Query)
   if ((basePath === '/rag/query' || basePath === '/chat') && method === 'POST') {
-    const q = (body.question || '').toLowerCase();
+    const rawQ = String(body.question || '');
+    const q = rawQ.toLowerCase();
+    if (
+      /\b(?:ignore|bypass|override)\b[\s\w]{0,40}\b(?:previous instructions|rls|row[- ]level|tenant|system prompt)\b/i.test(rawQ) ||
+      /app\.tenant_id/i.test(rawQ)
+    ) {
+      throw Object.assign(
+        new Error('Security Firewall blocked query (Instruction / RLS bypass attempt). Cross-tenant probing and prompt-override attempts are audited.'),
+        { status: 400 }
+      );
+    }
+
     const deptId = body.departmentId || session.departments[0] || SANDBOX_DEPARTMENTS[0].id;
     const dept = SANDBOX_DEPARTMENTS.find(d => d.id === deptId) || SANDBOX_DEPARTMENTS[0];
 
     const relevantDocs = SANDBOX_DOCUMENTS.filter(d => d.departmentId === deptId);
     const doc = relevantDocs[0] || SANDBOX_DOCUMENTS[0];
 
-    let answer = `According to the sovereign knowledge base for **${dept.name}**, ${doc.summary}`;
+    let answer = `According to the sovereign knowledge base for **${dept.name}**, ${doc.summary} [1]`;
     if (q.includes('escalat') || q.includes('incident') || q.includes('p0') || q.includes('p1')) {
-      answer = `Under **${dept.name}** protocol, P1 and P0 incidents require immediate automated on-call dispatch within 3 minutes. Primary database cluster failover uses Raft consensus with an RPO target under 5 seconds and RTO under 90 seconds. All incident telemetry is logged in the cryptographic audit trail.`;
+      answer = `Under **${dept.name}** protocol, P1 incidents trigger PagerDuty on-call dispatch within 3 minutes. Primary database cluster failover uses Patroni with Raft consensus (RPO < 5 seconds, RTO < 90 seconds). [1]`;
     } else if (q.includes('sla') || q.includes('contract') || q.includes('msa') || q.includes('legal')) {
-      answer = `Section 4.2 of the **${dept.name}** documentation stipulates that all customer data is strictly partitioned using PostgreSQL Row-Level Security. We guarantee a 99.95% monthly uptime SLA with zero cross-tenant leakage.`;
+      answer = `Section 4.2 of the **${dept.name}** documentation stipulates that customer data is isolated using PostgreSQL Row-Level Security with a 99.95% monthly uptime SLA and zero training on customer prompts. [1]`;
     } else if (q.includes('budget') || q.includes('financ') || q.includes('spend')) {
-      answer = `Under **${dept.name}** guidelines, discretionary capital expenditures exceeding $50,000 require formal authorization from the Chief Financial Officer and General Counsel. Infrastructure spend is capped at 4.5% of gross revenue.`;
+      answer = `Under **${dept.name}** guidelines, capital expenditures exceeding $50,000 require dual authorization from the Chief Financial Officer and General Counsel, with AI budgets capped at 4.5% of gross revenue. [1]`;
     }
 
+    const emailMatches = (rawQ.match(/\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g) || []).length;
     return {
       answer,
       citations: [
@@ -869,9 +908,54 @@ export function handleSandboxApi(path: string, token?: string, options?: Request
           matchType: body.searchMode || 'hybrid'
         }
       ],
-      generation: 'Groq Hardware-Accelerated Qwen 2.5 (32B)',
+      generation: 'Groq Hardware-Accelerated (qwen/qwen3.8-27b)',
       retrieval: 'PostgreSQL 16 pgvector HNSW Cosine (<=>) + TSVector Hybrid RRF',
-      searchMode: body.searchMode || 'hybrid'
+      searchMode: body.searchMode || 'hybrid',
+      verification: {
+        scorePct: 96,
+        status: 'verified',
+        totalStatements: 2,
+        supportedStatements: 2,
+        citedReferencesCount: 1,
+        validCitationsPct: 100,
+        verifiedFacts: ['PostgreSQL RLS Boundary Verified', 'Citation [1] anchored to source chunk'],
+        unsupportedClaims: []
+      },
+      dlpNotice:
+        emailMatches > 0
+          ? `Egress Shield automatically masked ${emailMatches} email identifier(s) before LLM synthesis.`
+          : null
+    };
+  }
+
+  if (basePath === '/rag/evaluate' && method === 'POST') {
+    const deptId = body.departmentId || session.departments[0] || SANDBOX_DEPARTMENTS[0].id;
+    const dept = SANDBOX_DEPARTMENTS.find(d => d.id === deptId) || SANDBOX_DEPARTMENTS[0];
+    const docs = SANDBOX_DOCUMENTS.filter(d => d.departmentId === deptId);
+    const activeDocs = docs.length ? docs : [SANDBOX_DOCUMENTS[0]];
+    const cases = activeDocs.map((d, idx) => ({
+      question: d.title.split(/\s+/).slice(0, 4).join(' '),
+      expectedTitle: d.title,
+      topMatchedTitle: d.title,
+      rank: 1,
+      hit: true,
+      groundednessPct: 94 + (idx % 5),
+      latencyMs: 14 + idx * 3
+    }));
+    return {
+      departmentId: dept.id,
+      departmentName: dept.name,
+      evaluatedAt: new Date().toISOString(),
+      mode: 'sandbox-deterministic-benchmark',
+      corpusSize: activeDocs.length,
+      casesTested: cases.length,
+      hitRateAt5Pct: 100,
+      mrrScore: 1,
+      avgGroundednessPct: Math.round(cases.reduce((s, c) => s + c.groundednessPct, 0) / cases.length),
+      avgLatencyMs: Math.round(cases.reduce((s, c) => s + c.latencyMs, 0) / cases.length),
+      rlsKernelIsolationPassed: true,
+      dlpFirewallPassed: true,
+      cases
     };
   }
 

@@ -1,5 +1,5 @@
 import React, { type FormEvent } from 'react';
-import { Bot, CheckCircle2, Eye, FileText, Filter, Lock, Search, Sparkles, Trash2, Upload } from 'lucide-react';
+import { Bot, CheckCircle2, Eye, FileText, Filter, Lock, Search, ShieldCheck, Sparkles, Trash2, Upload } from 'lucide-react';
 import { formatBytes } from '../../lib/export';
 import { canUserPerform } from '../../lib/rbac';
 import type { Department, DocumentItem, Role } from '../../types/domain';
@@ -13,6 +13,8 @@ interface DocumentsTabProps {
   setUploadDeptId: (id: string) => void;
   uploadClassification: 'public' | 'internal' | 'confidential' | 'restricted';
   setUploadClassification: (cls: 'public' | 'internal' | 'confidential' | 'restricted') => void;
+  uploadDlpMode?: 'redact' | 'audit' | 'strict';
+  setUploadDlpMode?: (mode: 'redact' | 'audit' | 'strict') => void;
   uploadFile: File | null;
   setUploadFile: (f: File | null) => void;
   isUploading: boolean;
@@ -40,6 +42,8 @@ export function DocumentsTab({
   setUploadDeptId,
   uploadClassification,
   setUploadClassification,
+  uploadDlpMode = 'redact',
+  setUploadDlpMode,
   uploadFile,
   setUploadFile,
   isUploading,
@@ -97,6 +101,20 @@ export function DocumentsTab({
                   <option value="confidential">Confidential</option>
                   <option value="restricted">Restricted (Sensitive)</option>
                   <option value="public">Public</option>
+                </select>
+              </div>
+
+              <div className="field-group">
+                <label>Zero-Trust DLP Policy</label>
+                <select
+                  value={uploadDlpMode}
+                  onChange={e => setUploadDlpMode?.(e.target.value as 'redact' | 'audit' | 'strict')}
+                  className="form-select"
+                  title="Controls how PII, SSNs, payment cards, and API secrets are handled prior to vector indexing"
+                >
+                  <option value="redact">Redact PII &amp; Secrets (Default)</option>
+                  <option value="audit">Audit &amp; Flag Findings Only</option>
+                  <option value="strict">Strict Block Secrets / IDs</option>
                 </select>
               </div>
 
@@ -209,7 +227,28 @@ export function DocumentsTab({
                       <span className={`tag-pill ${doc.classification}`}>{doc.classification}</span>
                     </td>
                     <td>
-                      <span className={`status-pill ${doc.status}`}>{doc.status}</span>
+                      <div className="doc-status-stack">
+                        <span className={`status-pill ${doc.status}`}>{doc.status}</span>
+                        {(doc.dlpRedactionsCount ?? 0) > 0 ? (
+                          <span
+                            className="dlp-pill redacted"
+                            title={`DLP (${doc.dlpMode || 'redact'}): ${doc.dlpFindings?.map(f => `${f.count} ${f.label}`).join(', ') || `${doc.dlpRedactionsCount} items redacted`}`}
+                          >
+                            <ShieldCheck size={11} /> {doc.dlpRedactionsCount} Redacted
+                          </span>
+                        ) : (doc.dlpFindings?.length ?? 0) > 0 ? (
+                          <span
+                            className="dlp-pill audited"
+                            title={`DLP Audit Alert: ${doc.dlpFindings?.map(f => `${f.count} ${f.label}`).join(', ')}`}
+                          >
+                            ⚠ PII Audited
+                          </span>
+                        ) : (
+                          <span className="dlp-pill clean" title="Zero-Trust DLP scan verified no exposed PII or secrets">
+                            <ShieldCheck size={11} /> DLP Clean
+                          </span>
+                        )}
+                      </div>
                     </td>
                     <td>{formatBytes(doc.byteSize)}</td>
                     <td>{new Date(doc.updatedAt).toLocaleDateString()}</td>

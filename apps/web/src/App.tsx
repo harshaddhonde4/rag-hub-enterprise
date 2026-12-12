@@ -37,7 +37,14 @@ import { ReferencesModal } from './features/documents/ReferencesModal';
 import { ObservabilityTab } from './features/observability/ObservabilityTab';
 import { PlatformTab } from './features/platform/PlatformTab';
 import { API_BASE, apiRequest, disableExplicitSandbox, isExplicitSandboxActive, uploadDocumentRequest } from './lib/api';
-import { buildAnswerMarkdown, buildAuditCsv, buildChatTranscriptMarkdown, toSlug, triggerFileDownload } from './lib/export';
+import {
+  buildAnswerMarkdown,
+  buildAuditCsv,
+  buildBenchmarkReportMarkdown,
+  buildChatTranscriptMarkdown,
+  toSlug,
+  triggerFileDownload
+} from './lib/export';
 import { getDefaultTab, isTabAllowed } from './lib/rbac';
 import { resolveLocationState, syncBrowserUrl, WORKSPACE_TABS } from './lib/routing';
 import {
@@ -67,6 +74,7 @@ import type {
   PlatformCompany,
   ProbeResult,
   PublicPageKey,
+  RagBenchmarkResult,
   Role,
   UserProfile,
   WebhookItem,
@@ -203,7 +211,10 @@ export function App() {
   const [newDeptName, setNewDeptName] = useState('');
   const [uploadFile, setUploadFile] = useState<File | null>(null);
   const [uploadClassification, setUploadClassification] = useState<'public' | 'internal' | 'confidential' | 'restricted'>('internal');
+  const [uploadDlpMode, setUploadDlpMode] = useState<'redact' | 'audit' | 'strict'>('redact');
   const [isUploading, setIsUploading] = useState(false);
+  const [benchmarkRunning, setBenchmarkRunning] = useState(false);
+  const [benchmarkResult, setBenchmarkResult] = useState<RagBenchmarkResult | null>(null);
 
   const isPlatformAdmin = Boolean(me?.platformAdmin);
   const isCompanyAdmin = me?.role === 'tenant_admin' && !isPlatformAdmin;
@@ -401,6 +412,9 @@ export function App() {
     setInquirySearch('');
     setNewDeptName('');
     setUploadFile(null);
+    setUploadDlpMode('redact');
+    setBenchmarkResult(null);
+    setBenchmarkRunning(false);
     setMobileMenuOpen(false);
     setLegalModalOpen(null);
     setActiveTab('chat');
@@ -633,6 +647,8 @@ export function App() {
           generation: res.generation,
           retrieval: res.retrieval,
           searchMode: res.searchMode || searchMode,
+          verification: res.verification,
+          dlpNotice: res.dlpNotice || null,
           departmentName: currentDept?.name,
           timestamp: respTime.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
           createdAtIso: respTime.toISOString()
@@ -664,7 +680,7 @@ export function App() {
     setIsUploading(true);
     setNotice(null);
     try {
-      const data = await uploadDocumentRequest(token, uploadFile, uploadDeptId, uploadClassification);
+      const data = await uploadDocumentRequest(token, uploadFile, uploadDeptId, uploadClassification, uploadDlpMode);
       setNotice({ type: 'success', message: data.message || 'Document uploaded and indexed successfully.' });
       setUploadFile(null);
       await refreshData();
@@ -673,6 +689,31 @@ export function App() {
       setNotice({ type: 'error', message: (err as Error).message });
     } finally {
       setIsUploading(false);
+    }
+  }
+
+  async function handleRunBenchmark() {
+    if (!selectedDeptId) {
+      setNotice({ type: 'error', message: 'Select an active department to benchmark.' });
+      return;
+    }
+    setBenchmarkRunning(true);
+    setNotice(null);
+    try {
+      const res = await apiRequest<RagBenchmarkResult>('/rag/evaluate', token, {
+        method: 'POST',
+        body: JSON.stringify({ departmentId: selectedDeptId })
+      });
+      setBenchmarkResult(res);
+      setNotice({
+        type: 'success',
+        message: `Benchmark complete: ${res.hitRateAt5Pct}% Hit@5, ${res.avgGroundednessPct}% Groundedness across ${res.casesTested} probe(s).`
+      });
+      await refreshData();
+    } catch (err) {
+      setNotice({ type: 'error', message: (err as Error).message || 'Benchmark execution failed.' });
+    } finally {
+      setBenchmarkRunning(false);
     }
   }
 
@@ -1559,6 +1600,8 @@ export function App() {
                 setUploadDeptId={setUploadDeptId}
                 uploadClassification={uploadClassification}
                 setUploadClassification={setUploadClassification}
+                uploadDlpMode={uploadDlpMode}
+                setUploadDlpMode={setUploadDlpMode}
                 uploadFile={uploadFile}
                 setUploadFile={setUploadFile}
                 isUploading={isUploading}
@@ -1611,7 +1654,26 @@ export function App() {
               />
             )}
 
-            {activeTab === 'analytics' && <AnalyticsTab analyticsData={analyticsData} documentCountFallback={documents.length} />}
+            {activeTab === 'analytics' && (
+              <AnalyticsTab
+                analyticsData={analyticsData}
+                documentCountFallback={documents.length}
+                role={me.role}
+                currentDeptName={currentDept?.name}
+                benchmarkRunning={benchmarkRunning}
+                benchmarkResult={benchmarkResult}
+                onRunBenchmark={handleRunBenchmark}
+                onExportBenchmark={() => {
+                  if (!benchmarkResult) return;
+                  triggerFileDownload(
+                    `poc-trust-scorecard-${toSlug(benchmarkResult.departmentName)}-${Date.now()}.md`,
+                    buildBenchmarkReportMarkdown(benchmarkResult, me.companyName || 'RAG Hub Enterprise'),
+                    'text/markdown;charset=utf-8'
+                  );
+                  setNotice({ type: 'success', message: 'PoC Accuracy & Trust Scorecard exported as Markdown.' });
+                }}
+              />
+            )}
 
             {activeTab === 'approvals' && isCompanyAdmin && (
               <TeamRbacTab

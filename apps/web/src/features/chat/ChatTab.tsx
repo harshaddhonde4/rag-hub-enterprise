@@ -1,5 +1,6 @@
 import React, { type FormEvent } from 'react';
 import {
+  AlertTriangle,
   BookOpen,
   Bot,
   Check,
@@ -11,6 +12,7 @@ import {
   Lock,
   Search,
   Send,
+  ShieldCheck,
   Sparkles,
   ThumbsDown,
   ThumbsUp,
@@ -221,9 +223,39 @@ export function ChatTab({
                       <span className="sender-name">{msg.sender === 'assistant' ? 'Enterprise Copilot' : 'You'}</span>
                       <span className="timestamp">{msg.timestamp}</span>
                       {msg.generation && <span className="model-tag">{msg.generation}</span>}
+                      {msg.verification && (
+                        <span
+                          className={`grounding-pill ${msg.verification.status}`}
+                          title={`Claim Groundedness: ${msg.verification.supportedStatements}/${msg.verification.totalStatements} claims verified against citations`}
+                        >
+                          {msg.verification.status === 'verified' ? <ShieldCheck size={12} /> : <AlertTriangle size={12} />}
+                          <span>
+                            {msg.verification.scorePct}% Grounded ({msg.verification.supportedStatements}/
+                            {msg.verification.totalStatements})
+                          </span>
+                        </span>
+                      )}
                     </div>
 
+                    {msg.dlpNotice && (
+                      <div className="dlp-egress-notice">
+                        <ShieldCheck size={13} />
+                        <span>{msg.dlpNotice}</span>
+                      </div>
+                    )}
+
                     <div className="chat-text">{msg.text}</div>
+
+                    {msg.verification && msg.verification.verifiedFacts.length > 0 && (
+                      <div className="verification-facts-row">
+                        <span className="facts-label">Verified Evidence Anchor:</span>
+                        {msg.verification.verifiedFacts.slice(0, 3).map((fact, fIdx) => (
+                          <span key={fIdx} className="fact-chip">
+                            <Check size={11} /> {fact}
+                          </span>
+                        ))}
+                      </div>
+                    )}
 
                     {msg.citations && msg.citations.length > 0 && (
                       <div className="citations-tray">
@@ -397,7 +429,7 @@ export function ChatTab({
             </div>
             <div className="rail-stat-row">
               <span>Retrieval Engine</span>
-              <small>pgvector Cosine</small>
+              <small>Hybrid RRF + DLP Shield</small>
             </div>
           </div>
 

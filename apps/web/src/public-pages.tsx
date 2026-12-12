@@ -510,14 +510,14 @@ export function PlatformPage({
               <div className="pillar-icon-box">
                 <FileCheck size={24} />
               </div>
-              <h3>Grounded Provenance</h3>
+              <h3>Zero-Trust DLP &amp; Grounded Provenance</h3>
               <p>
-                Eliminate LLM hallucinations. Every generated response includes verifiable inline source citations <code className="code-tag">[1]</code> referencing the exact vector chunk, token volume, and title.
+                Eliminate hallucinations and PII leaks before inference. Upstream DLP sanitizes secrets and PII prior to indexing, while every response is scored for claim groundedness with verifiable citations <code className="code-tag">[1]</code>.
               </p>
               <ul className="pillar-list">
-                <li><Check size={14} /> Groq (qwen/qwen3.8-27b) & OpenAI</li>
-                <li><Check size={14} /> Fault-tolerant authorized evidence fallback</li>
-                <li><Check size={14} /> 1-Click Markdown copy with provenance</li>
+                <li><Check size={14} /> Automated PII / Secret Redaction Modes</li>
+                <li><Check size={14} /> Deterministic Groundedness % &amp; Firewall</li>
+                <li><Check size={14} /> Live PoC Hit@5 &amp; MRR Eval Scorecard</li>
               </ul>
             </div>
 
@@ -587,10 +587,22 @@ export function PlatformPage({
                   <td className="highlight-col">✅ Hardware & SQL transaction isolation</td>
                 </tr>
                 <tr>
-                  <td><strong>Hallucination Defense</strong></td>
+                  <td><strong>Hallucination &amp; Groundedness Proof</strong></td>
                   <td>❌ Frequent hallucinations</td>
                   <td>⚠️ Loose context injection</td>
-                  <td className="highlight-col">✅ Strict grounded synthesis with inline citations [1]</td>
+                  <td className="highlight-col">✅ Strict citations [1] + claim groundedness meter</td>
+                </tr>
+                <tr>
+                  <td><strong>Ingestion DLP &amp; Injection Shield</strong></td>
+                  <td>❌ Raw prompt &amp; PII exposure</td>
+                  <td>⚠️ Manual regex plugins only</td>
+                  <td className="highlight-col">✅ Built-in SSN/secret redaction &amp; RLS bypass firewall</td>
+                </tr>
+                <tr>
+                  <td><strong>Live PoC Accuracy Benchmark</strong></td>
+                  <td>❌ No quantitative QA gate</td>
+                  <td>⚠️ External notebooks required</td>
+                  <td className="highlight-col">✅ One-click Hit@5, MRR &amp; Trust Scorecard export</td>
                 </tr>
                 <tr>
                   <td><strong>Compliance Audit Trail</strong></td>
@@ -1244,11 +1256,11 @@ export function SecurityPage({
                   <td>Query Knowledge Chat (Approved Depts)</td>
                   <td>✅ Full Access</td>
                   <td>✅ Full Access</td>
-                  <td>✅ Full Access</td>
+                  <td>❌ Read-Only Audit Mode</td>
                   <td>✅ Full Access</td>
                 </tr>
                 <tr>
-                  <td>Upload & Index Enterprise Documents</td>
+                  <td>Upload &amp; Index Enterprise Documents</td>
                   <td>✅ All Departments</td>
                   <td>✅ Own Department</td>
                   <td>❌ Read Only</td>
@@ -1258,7 +1270,7 @@ export function SecurityPage({
                   <td>Generate Executive Briefings</td>
                   <td>✅ Yes</td>
                   <td>✅ Yes</td>
-                  <td>✅ Yes</td>
+                  <td>❌ Read-Only Audit Mode</td>
                   <td>✅ Yes</td>
                 </tr>
                 <tr>
@@ -1296,6 +1308,19 @@ export function PricingPage({
   onOpenAuth: () => void;
   subSection?: string | null;
 }) {
+  const [employees, setEmployees] = useState(250);
+  const [monthlyQueries, setMonthlyQueries] = useState(4500);
+  const [complianceTarget, setComplianceTarget] = useState<'SOC 2 Type II' | 'ISO 27001' | 'GDPR' | 'HIPAA / PHI'>('SOC 2 Type II');
+
+  const annualHoursReclaimed = Math.round(monthlyQueries * 12 * 0.12);
+  const estimatedAnnualSavings = annualHoursReclaimed * 75;
+  const recommendedTier =
+    complianceTarget === 'HIPAA / PHI' || employees >= 1000
+      ? 'Private VPC & Air-Gapped'
+      : employees <= 100 && complianceTarget === 'SOC 2 Type II'
+      ? 'Team Pilot ($1,499/mo)'
+      : 'Enterprise Dedicated';
+
   useEffect(() => {
     if (subSection) {
       setTimeout(() => {
@@ -1348,9 +1373,9 @@ export function PricingPage({
                 <li><Check size={16} /> 5 Isolated Departments</li>
                 <li><Check size={16} /> 50,000 Vector Chunks</li>
                 <li><Check size={16} /> PostgreSQL pgvector RLS Isolation</li>
-                <li><Check size={16} /> Groq (qwen/qwen3.8-27b) & OpenAI</li>
-                <li><Check size={16} /> In-Chat Grounded Citations [1]</li>
-                <li><Check size={16} /> Standard Email Support (8x5)</li>
+                <li><Check size={16} /> Zero-Trust Ingestion DLP &amp; Redaction</li>
+                <li><Check size={16} /> Groundedness Score &amp; Citations [1]</li>
+                <li><Check size={16} /> Live PoC Hit@5 Benchmark Suite</li>
               </ul>
 
               <button
@@ -1422,6 +1447,99 @@ export function PricingPage({
               >
                 Contact Enterprise Engineering
               </button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* Enterprise ROI & Readiness Estimator */}
+      <section className="public-section-padded" id="pricing-roi">
+        <div className="public-container">
+          <div className="section-header-centered">
+            <span className="section-pill">Procurement Business Case</span>
+            <h2>Enterprise ROI &amp; Deployment Sizing Estimator</h2>
+            <p>Model annual knowledge-retrieval efficiency gains and identify the right compliance architecture for your organization.</p>
+          </div>
+
+          <div className="roi-calculator-card">
+            <div className="roi-inputs-col">
+              <div className="roi-control-group">
+                <div className="roi-label-row">
+                  <label htmlFor="roi-employees">Knowledge Workers Enabled</label>
+                  <strong>{employees.toLocaleString()} seats</strong>
+                </div>
+                <input
+                  id="roi-employees"
+                  type="range"
+                  min={25}
+                  max={2500}
+                  step={25}
+                  value={employees}
+                  onChange={e => setEmployees(Number(e.target.value))}
+                />
+              </div>
+
+              <div className="roi-control-group">
+                <div className="roi-label-row">
+                  <label htmlFor="roi-queries">Grounded Queries / Month</label>
+                  <strong>{monthlyQueries.toLocaleString()} queries</strong>
+                </div>
+                <input
+                  id="roi-queries"
+                  type="range"
+                  min={500}
+                  max={25000}
+                  step={500}
+                  value={monthlyQueries}
+                  onChange={e => setMonthlyQueries(Number(e.target.value))}
+                />
+              </div>
+
+              <div className="roi-control-group">
+                <div className="roi-label-row">
+                  <label htmlFor="roi-compliance">Primary Regulatory Mandate</label>
+                  <strong>{complianceTarget}</strong>
+                </div>
+                <select
+                  id="roi-compliance"
+                  className="roi-select"
+                  value={complianceTarget}
+                  onChange={e =>
+                    setComplianceTarget(e.target.value as 'SOC 2 Type II' | 'ISO 27001' | 'GDPR' | 'HIPAA / PHI')
+                  }
+                >
+                  <option value="SOC 2 Type II">SOC 2 Type II</option>
+                  <option value="ISO 27001">ISO 27001</option>
+                  <option value="GDPR">GDPR Data Sovereignty</option>
+                  <option value="HIPAA / PHI">HIPAA / Private Air-Gapped</option>
+                </select>
+              </div>
+            </div>
+
+            <div className="roi-results-panel">
+              <div className="roi-metric-row">
+                <div className="roi-kpi">
+                  <span>Analyst Hours Reclaimed / Year</span>
+                  <strong>{annualHoursReclaimed.toLocaleString()} hrs</strong>
+                </div>
+                <div className="roi-kpi">
+                  <span>Projected Annual Value (@ $75/hr)</span>
+                  <strong>${estimatedAnnualSavings.toLocaleString()}</strong>
+                </div>
+              </div>
+              <div className="roi-recommendation-box">
+                <div>
+                  <span className="roi-rec-label">Recommended Architecture Tier</span>
+                  <strong className="roi-rec-tier">{recommendedTier}</strong>
+                </div>
+                <button type="button" className="btn-emerald-solid" onClick={() => setActivePage('contact')}>
+                  <span>Request Tailored PoC</span>
+                  <ArrowRight size={15} />
+                </button>
+              </div>
+              <p className="roi-footnote">
+                Estimates assume ~7 minutes saved per verified citation lookup with automated DLP redaction and Zero Data Retention inference.
+              </p>
             </div>
           </div>
         </div>

@@ -14,6 +14,50 @@ export type WorkspaceTabKey =
 
 export type Department = { id: string; name: string; authorized?: boolean };
 
+export type DlpFinding = {
+  category: 'secret_key' | 'ssn_gov_id' | 'payment_card' | 'email' | 'phone';
+  label: string;
+  severity: 'medium' | 'high' | 'critical';
+  count: number;
+};
+
+export type GroundingVerification = {
+  scorePct: number;
+  status: 'verified' | 'partial' | 'unverified';
+  totalStatements: number;
+  supportedStatements: number;
+  citedReferencesCount: number;
+  validCitationsPct: number;
+  verifiedFacts: string[];
+  unsupportedClaims: string[];
+};
+
+export type RagBenchmarkCase = {
+  question: string;
+  expectedTitle: string;
+  topMatchedTitle: string | null;
+  rank: number | null;
+  hit: boolean;
+  groundednessPct: number;
+  latencyMs: number;
+};
+
+export type RagBenchmarkResult = {
+  departmentId: string;
+  departmentName: string;
+  evaluatedAt: string;
+  mode: string;
+  corpusSize: number;
+  casesTested: number;
+  hitRateAt5Pct: number;
+  mrrScore: number;
+  avgGroundednessPct: number;
+  avgLatencyMs: number;
+  rlsKernelIsolationPassed: boolean;
+  dlpFirewallPassed: boolean;
+  cases: RagBenchmarkCase[];
+};
+
 export type DocumentItem = {
   id: string;
   title: string;
@@ -24,6 +68,9 @@ export type DocumentItem = {
   status: 'processing' | 'ready';
   byteSize: string | number;
   updatedAt: string;
+  dlpMode?: 'redact' | 'audit' | 'strict';
+  dlpRedactionsCount?: number;
+  dlpFindings?: DlpFinding[];
 };
 
 export type PendingUser = {
@@ -117,6 +164,8 @@ export type ChatMessage = {
   generation?: string;
   retrieval?: string;
   searchMode?: 'hybrid' | 'vector' | 'keyword';
+  verification?: GroundingVerification;
+  dlpNotice?: string | null;
   departmentName?: string;
   timestamp: string;
   createdAtIso?: string;

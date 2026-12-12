@@ -17,6 +17,7 @@ import {
   type SummaryStyle
 } from '../ingestion.js';
 import { sanitizeFilename } from '../security.js';
+import { scanSensitiveData } from '../guardrails.js';
 import { dispatchTenantWebhooks, getAuthorizedDocumentWithText } from '../services/documents.js';
 import { rateLimit } from '../security.js';
 
@@ -45,7 +46,9 @@ documentsRouter.get('/documents', authenticate, requireCapability('documents:rea
           return (
             await client.query(
               `SELECT id, title, summary, mime_type AS "mimeType", department_id AS "departmentId",
-                      classification, status, updated_at AS "updatedAt", byte_size AS "byteSize"
+                      classification, status, updated_at AS "updatedAt", byte_size AS "byteSize",
+                      dlp_mode AS "dlpMode", dlp_redactions_count AS "dlpRedactionsCount",
+                      dlp_findings AS "dlpFindings"
                FROM documents
                WHERE tenant_id = $1 AND department_id = $2
                ORDER BY updated_at DESC LIMIT $3 OFFSET $4`,
@@ -56,7 +59,9 @@ documentsRouter.get('/documents', authenticate, requireCapability('documents:rea
         return (
           await client.query(
             `SELECT id, title, summary, mime_type AS "mimeType", department_id AS "departmentId",
-                    classification, status, updated_at AS "updatedAt", byte_size AS "byteSize"
+                    classification, status, updated_at AS "updatedAt", byte_size AS "byteSize",
+                    dlp_mode AS "dlpMode", dlp_redactions_count AS "dlpRedactionsCount",
+                    dlp_findings AS "dlpFindings"
              FROM documents
              WHERE tenant_id = $1 AND department_id = ANY($2::uuid[])
              ORDER BY updated_at DESC LIMIT $3 OFFSET $4`,
@@ -68,7 +73,9 @@ documentsRouter.get('/documents', authenticate, requireCapability('documents:rea
       return (
         await client.query(
           `SELECT id, title, summary, mime_type AS "mimeType", department_id AS "departmentId",
-                  classification, status, updated_at AS "updatedAt", byte_size AS "byteSize"
+                  classification, status, updated_at AS "updatedAt", byte_size AS "byteSize",
+                  dlp_mode AS "dlpMode", dlp_redactions_count AS "dlpRedactionsCount",
+                  dlp_findings AS "dlpFindings"
            FROM documents
            WHERE tenant_id = $1 AND ($2::uuid IS NULL OR department_id = $2)
            ORDER BY updated_at DESC LIMIT $3 OFFSET $4`,
@@ -255,7 +262,8 @@ documentsRouter.post(
       const fields = z
         .object({
           departmentId: z.string().uuid(),
-          classification: z.enum(['public', 'internal', 'confidential', 'restricted']).default('internal')
+          classification: z.enum(['public', 'internal', 'confidential', 'restricted']).default('internal'),
+          dlpMode: z.enum(['redact', 'audit', 'strict']).default('redact')
         })
         .parse(req.body);
 
@@ -264,7 +272,20 @@ documentsRouter.post(
       }
 
       const safeTitle = sanitizeFilename(req.file.originalname);
-      const text = await extractText(req.file);
+      const rawText = await extractText(req.file);
+      const dlp = scanSensitiveData(rawText, fields.dlpMode);
+      if (dlp.blocked) {
+        await inTenantTransaction(req.session!, client =>
+          audit(client, req.session!, 'security.dlp_upload_blocked', 'department', fields.departmentId, {
+            title: safeTitle,
+            dlpMode: fields.dlpMode,
+            findings: dlp.findings
+          })
+        );
+        return res.status(422).json({ error: dlp.blockReason, dlpFindings: dlp.findings });
+      }
+
+      const text = dlp.cleanText;
       const contentHash = sha256(req.file.buffer);
       const chunks = recursiveChunk(text);
       if (!chunks.length) return res.status(422).json({ error: 'No usable chunks were generated.' });
@@ -282,8 +303,8 @@ documentsRouter.post(
         }
 
         const inserted = await client.query<{ id: string }>(
-          `INSERT INTO documents (tenant_id, department_id, title, summary, content_hash, mime_type, byte_size, classification, status, created_by)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'processing',$9)
+          `INSERT INTO documents (tenant_id, department_id, title, summary, content_hash, mime_type, byte_size, classification, status, created_by, dlp_mode, dlp_redactions_count, dlp_findings)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'processing',$9,$10,$11,$12::jsonb)
            ON CONFLICT (tenant_id, department_id, content_hash) DO NOTHING
            RETURNING id`,
           [
@@ -295,7 +316,10 @@ documentsRouter.post(
             req.file!.mimetype,
             req.file!.size,
             fields.classification,
-            req.session!.userId
+            req.session!.userId,
+            fields.dlpMode,
+            dlp.redactionsCount,
+            JSON.stringify(dlp.findings)
           ]
         );
         const id = inserted.rows[0]?.id;
@@ -307,7 +331,9 @@ documentsRouter.post(
           JSON.stringify({
             filename: safeTitle,
             ingestion: 'recursive-overlap-v1',
-            vectorMode: embeddings ? 'provider-embedding' : 'local-hash-fallback'
+            vectorMode: embeddings ? 'provider-embedding' : 'local-hash-fallback',
+            dlpMode: fields.dlpMode,
+            dlpRedactionsCount: dlp.redactionsCount
           })
         );
         const chunkEmbeddings = chunks.map((chunk, i) => vector(embeddings ? embeddings[i] : localEmbedding(chunk)));
@@ -325,19 +351,37 @@ documentsRouter.post(
         await audit(client, req.session!, 'document.ingested', 'document', id, {
           title: safeTitle,
           chunks: chunks.length,
-          embeddingProvider: embeddings ? 'openai' : 'local-hash-fallback'
+          embeddingProvider: embeddings ? 'openai' : 'local-hash-fallback',
+          dlpMode: fields.dlpMode,
+          dlpRedactionsCount: dlp.redactionsCount,
+          dlpFindingsCount: dlp.findings.length
         });
-        return { id, chunks: chunks.length, embeddings: Boolean(embeddings) };
+        return {
+          id,
+          chunks: chunks.length,
+          embeddings: Boolean(embeddings),
+          dlpMode: fields.dlpMode,
+          dlpRedactionsCount: dlp.redactionsCount,
+          dlpFindings: dlp.findings
+        };
       });
 
       void dispatchTenantWebhooks(req.session!.tenantId, 'document.indexed', {
         documentId: doc.id,
         title: safeTitle,
         departmentId: fields.departmentId,
-        chunks: doc.chunks
+        chunks: doc.chunks,
+        dlpMode: doc.dlpMode,
+        dlpRedactionsCount: doc.dlpRedactionsCount
       });
 
-      res.status(201).json({ ...doc, message: `Ingested ${doc.chunks} boundary-aware chunks.` });
+      const dlpSuffix =
+        doc.dlpRedactionsCount > 0
+          ? ` (${doc.dlpRedactionsCount} sensitive items redacted via Zero-Trust DLP).`
+          : dlp.findings.length > 0
+          ? ` (${dlp.findings.reduce((s, f) => s + f.count, 0)} sensitive entities audited).`
+          : ' (DLP clean).';
+      res.status(201).json({ ...doc, message: `Ingested ${doc.chunks} boundary-aware chunks${dlpSuffix}` });
     } catch (error) {
       next(error);
     }

@@ -1,4 +1,4 @@
-import type { AuditEvent, ChatMessage } from '../types/domain';
+import type { AuditEvent, ChatMessage, RagBenchmarkResult } from '../types/domain';
 
 export function formatBytes(bytes: number | string): string {
   const n = Number(bytes);
@@ -44,7 +44,10 @@ export function buildAnswerMarkdown(msg: ChatMessage, companyName: string, depar
   md += `- **Organization:** ${companyName}\n`;
   md += `- **Department Scope:** ${departmentName}\n`;
   md += `- **Timestamp:** ${formattedTime}\n`;
-  md += `- **Security Model:** PostgreSQL Row-Level Security (1536-d pgvector)\n\n`;
+  if (msg.verification) {
+    md += `- **Groundedness Score:** ${msg.verification.scorePct}% (${msg.verification.status.toUpperCase()} — ${msg.verification.supportedStatements}/${msg.verification.totalStatements} verified claims)\n`;
+  }
+  md += `- **Security Model:** PostgreSQL Row-Level Security (1536-d pgvector + Zero-Trust DLP)\n\n`;
   md += `## Formulated Intelligence\n\n${msg.text}\n\n`;
   if (msg.citations && msg.citations.length > 0) {
     md += `## Verified In-Boundary Citations (${msg.citations.length})\n\n`;
@@ -55,6 +58,36 @@ export function buildAnswerMarkdown(msg: ChatMessage, companyName: string, depar
     });
   }
   return md;
+}
+
+export function buildBenchmarkReportMarkdown(benchmark: RagBenchmarkResult, companyName: string): string {
+  const lines = [
+    `# RAG Hub Enterprise — PoC Accuracy & Trust Scorecard`,
+    `- **Organization:** ${companyName}`,
+    `- **Department Evaluated:** ${benchmark.departmentName}`,
+    `- **Evaluated At:** ${benchmark.evaluatedAt}`,
+    `- **Corpus Size:** ${benchmark.corpusSize} ready document(s) (${benchmark.casesTested} benchmark probes)`,
+    ``,
+    `## Executive Scorecard`,
+    `| Metric | Result | Target Standard |`,
+    `|---|---|---|`,
+    `| Retrieval Hit Rate @ 5 | **${benchmark.hitRateAt5Pct}%** | >= 85% |`,
+    `| Mean Reciprocal Rank (MRR) | **${benchmark.mrrScore}** | >= 0.75 |`,
+    `| Avg Answer Groundedness | **${benchmark.avgGroundednessPct}%** | >= 75% |`,
+    `| PostgreSQL Kernel RLS Check | **${benchmark.rlsKernelIsolationPassed ? 'PASS (0 foreign rows)' : 'FAIL'}** | 0 leaked rows |`,
+    `| Zero-Trust DLP & Injection Shield | **${benchmark.dlpFirewallPassed ? 'PASS (blocked synthetic attack)' : 'FAIL'}** | Active block |`,
+    `| Avg Retrieval Latency | **${benchmark.avgLatencyMs} ms** | < 120 ms |`,
+    ``,
+    `## Per-Case Verification Breakdown`,
+    `| # | Probe Query | Expected Document | Top Retrieved | Rank | Groundedness | Latency |`,
+    `|---|---|---|---|---|---|---|`
+  ];
+  benchmark.cases.forEach((c, idx) => {
+    lines.push(
+      `| ${idx + 1} | ${c.question} | ${c.expectedTitle} | ${c.topMatchedTitle || 'None'} | ${c.rank ? `#${c.rank}` : 'Miss'} | ${c.groundednessPct}% | ${c.latencyMs} ms |`
+    );
+  });
+  return lines.join('\n');
 }
 
 export function buildChatTranscriptMarkdown(

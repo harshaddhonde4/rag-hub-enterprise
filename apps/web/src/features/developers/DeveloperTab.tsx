@@ -107,7 +107,7 @@ export function DeveloperTab(props: DeveloperTabProps) {
   } = props;
 
   const getCurrentCodeSnippet = () => {
-    const host = window.location.origin.includes('5173') ? 'http://localhost:4000' : window.location.origin;
+    const host = typeof window !== 'undefined' ? window.location.origin : 'https://api.raghub.enterprise';
     const targetDeptId = playgroundDeptId || selectedDeptId || departments[0]?.id || '00000000-0000-0000-0000-000000000011';
 
     if (codeSnippetLang === 'curl') {

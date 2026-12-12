@@ -79,9 +79,15 @@ auditRouter.get('/analytics', authenticate, async (req, res, next) => {
             internalDocs: 0,
             confidentialDocs: 0,
             restrictedDocs: 0,
-            publicDocs: 0
+            publicDocs: 0,
+            dlpRedactionsTotal: 0,
+            dlpFlaggedDocs: 0
           },
-          queries7d: 0
+          queries7d: 0,
+          guardrailBlocks30d: 0,
+          avgGroundednessPct: null,
+          feedbackSummary: { positive: 0, negative: 0, helpfulPct: 100 },
+          departmentBreakdown: []
         };
       }
 
@@ -95,6 +101,8 @@ auditRouter.get('/analytics', authenticate, async (req, res, next) => {
         confidentialDocs: number;
         restrictedDocs: number;
         publicDocs: number;
+        dlpRedactionsTotal: number;
+        dlpFlaggedDocs: number;
       }>(
         `SELECT
            count(*)::int AS "totalDocs",
@@ -102,7 +110,9 @@ auditRouter.get('/analytics', authenticate, async (req, res, next) => {
            count(*) FILTER (WHERE classification = 'internal')::int AS "internalDocs",
            count(*) FILTER (WHERE classification = 'confidential')::int AS "confidentialDocs",
            count(*) FILTER (WHERE classification = 'restricted')::int AS "restrictedDocs",
-           count(*) FILTER (WHERE classification = 'public')::int AS "publicDocs"
+           count(*) FILTER (WHERE classification = 'public')::int AS "publicDocs",
+           COALESCE(sum(dlp_redactions_count), 0)::int AS "dlpRedactionsTotal",
+           count(*) FILTER (WHERE jsonb_array_length(dlp_findings) > 0)::int AS "dlpFlaggedDocs"
          FROM documents
          WHERE ${docScopeSql}`,
         scopeParams
@@ -133,12 +143,64 @@ auditRouter.get('/analytics', authenticate, async (req, res, next) => {
             [req.session!.tenantId, depts, req.session!.userId]
           );
 
+      const guardrailBlocks = await client.query<{ count: string }>(
+        `SELECT count(*)::text AS count FROM audit_events
+         WHERE tenant_id = $1 AND action IN ('security.guardrail_blocked', 'security.dlp_upload_blocked')
+           AND created_at > now() - interval '30 days'`,
+        [req.session!.tenantId]
+      );
+
+      const groundingRes = await client.query<{ avgScore: number | null }>(
+        `SELECT ROUND(AVG((metadata->>'groundednessPct')::numeric), 0)::int AS "avgScore"
+         FROM audit_events
+         WHERE tenant_id = $1 AND action = 'rag.query' AND metadata ? 'groundednessPct'`,
+        [req.session!.tenantId]
+      );
+
+      const feedbackRes = await client.query<{ positive: number; negative: number }>(
+        `SELECT
+           count(*) FILTER (WHERE metadata->>'rating' = 'positive')::int AS positive,
+           count(*) FILTER (WHERE metadata->>'rating' = 'negative')::int AS negative
+         FROM audit_events
+         WHERE tenant_id = $1 AND action = 'rag.feedback'`,
+        [req.session!.tenantId]
+      );
+
+      const positive = Number(feedbackRes.rows[0]?.positive || 0);
+      const negative = Number(feedbackRes.rows[0]?.negative || 0);
+      const totalFeedback = positive + negative;
+      const helpfulPct = totalFeedback > 0 ? Math.round((positive / totalFeedback) * 100) : 100;
+
+      const deptSql = isTenantAdmin
+        ? `SELECT dp.name,
+                  count(DISTINCT d.id)::int AS "documentCount",
+                  (SELECT count(*)::int FROM audit_events ae WHERE ae.tenant_id = $1 AND ae.action = 'rag.query' AND ae.entity_id = dp.id::text) AS "queryCount"
+           FROM departments dp
+           LEFT JOIN documents d ON d.department_id = dp.id AND d.tenant_id = dp.tenant_id
+           WHERE dp.tenant_id = $1 AND dp.approval_status = 'approved'
+           GROUP BY dp.id, dp.name
+           ORDER BY "queryCount" DESC, "documentCount" DESC, dp.name ASC`
+        : `SELECT dp.name,
+                  count(DISTINCT d.id)::int AS "documentCount",
+                  (SELECT count(*)::int FROM audit_events ae WHERE ae.tenant_id = $1 AND ae.action = 'rag.query' AND ae.entity_id = dp.id::text) AS "queryCount"
+           FROM departments dp
+           LEFT JOIN documents d ON d.department_id = dp.id AND d.tenant_id = dp.tenant_id
+           WHERE dp.tenant_id = $1 AND dp.approval_status = 'approved' AND dp.id = ANY($2::uuid[])
+           GROUP BY dp.id, dp.name
+           ORDER BY "queryCount" DESC, "documentCount" DESC, dp.name ASC`;
+
+      const departmentBreakdown = (await client.query(deptSql, scopeParams)).rows;
+
       return {
         metrics: {
           ...docStats.rows[0],
           ...chunkStats.rows[0]
         },
-        queries7d: Number(queries.rows[0]?.count || 0)
+        queries7d: Number(queries.rows[0]?.count || 0),
+        guardrailBlocks30d: Number(guardrailBlocks.rows[0]?.count || 0),
+        avgGroundednessPct: groundingRes.rows[0]?.avgScore ?? null,
+        feedbackSummary: { positive, negative, helpfulPct },
+        departmentBreakdown
       };
     });
     res.json(result);

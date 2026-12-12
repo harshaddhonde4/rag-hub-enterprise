@@ -87,10 +87,26 @@ export async function uploadDocumentRequest(
   token: string,
   file: File,
   departmentId: string,
-  classification: 'public' | 'internal' | 'confidential' | 'restricted'
-): Promise<{ message?: string; chunks?: number }> {
+  classification: 'public' | 'internal' | 'confidential' | 'restricted',
+  dlpMode: 'redact' | 'audit' | 'strict' = 'redact'
+): Promise<{ message?: string; chunks?: number; dlpRedactionsCount?: number }> {
   if (token?.startsWith('sandbox_') || isExplicitSandboxActive()) {
     await new Promise(r => setTimeout(r, 250));
+    const sample = typeof file.text === 'function' ? await file.text().catch(() => '') : '';
+    const emailMatches = (sample.match(/\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g) || []).length;
+    const secretMatches = (sample.match(/\b(?:sk-[A-Za-z0-9_-]{16,}|rh_live_[A-Za-z0-9_-]{12,}|AKIA[0-9A-Z]{16})\b/g) || []).length;
+    if (dlpMode === 'strict' && secretMatches > 0) {
+      const err = new Error(
+        `Strict DLP policy blocked ingestion: detected ${secretMatches} API Secret / Private Key. Switch DLP mode to Redact & Index to sanitize automatically.`
+      ) as Error & { status?: number };
+      err.status = 422;
+      throw err;
+    }
+    const redactions = dlpMode === 'redact' ? emailMatches + secretMatches : 0;
+    const findings: Array<{ category: 'secret_key' | 'email'; label: string; severity: 'critical' | 'medium'; count: number }> = [];
+    if (secretMatches > 0) findings.push({ category: 'secret_key', label: 'API Secret / Private Key', severity: 'critical', count: secretMatches });
+    if (emailMatches > 0) findings.push({ category: 'email', label: 'Personal / Corporate Email', severity: 'medium', count: emailMatches });
+
     SANDBOX_DOCUMENTS.unshift({
       id: 'doc-' + Date.now(),
       title: file.name,
@@ -101,15 +117,25 @@ export async function uploadDocumentRequest(
       status: 'ready',
       byteSize: file.size,
       updatedAt: new Date().toISOString(),
-      content: `Sandbox content extracted from ${file.name}. Department: ${departmentId}.`
+      content: `Sandbox content extracted from ${file.name}. Department: ${departmentId}.`,
+      dlpMode,
+      dlpRedactionsCount: redactions,
+      dlpFindings: findings
     });
-    return { message: `Document "${file.name}" indexed into offline sandbox.` };
+    return {
+      message:
+        redactions > 0
+          ? `Document "${file.name}" indexed into offline sandbox (${redactions} sensitive items redacted by Zero-Trust DLP).`
+          : `Document "${file.name}" indexed into offline sandbox.`,
+      dlpRedactionsCount: redactions
+    };
   }
 
   const formData = new FormData();
   formData.append('file', file);
   formData.append('departmentId', departmentId);
   formData.append('classification', classification);
+  formData.append('dlpMode', dlpMode);
 
   const res = await fetch(`${API_BASE}/documents/upload`, {
     method: 'POST',

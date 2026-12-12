@@ -1311,6 +1311,141 @@
   border-color: var(--border-light);
 }
 
+/* Enterprise ROI Calculator on Pricing Page */
+.roi-calculator-card {
+  display: grid;
+  grid-template-columns: 1fr 1.1fr;
+  gap: 28px;
+  background: var(--bg-card);
+  border: 1px solid var(--bg-border);
+  border-radius: var(--radius-lg);
+  padding: 28px;
+  box-shadow: var(--shadow-md);
+  align-items: center;
+}
+
+.roi-inputs-col {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.roi-control-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.roi-control-group input[type='range'] {
+  width: 100%;
+  accent-color: var(--brand-primary);
+  cursor: pointer;
+}
+
+.roi-label-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 13px;
+  color: var(--text-muted);
+}
+
+.roi-label-row strong {
+  color: var(--brand-primary);
+  font-family: 'JetBrains Mono', monospace;
+}
+
+.roi-select {
+  width: 100%;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--bg-border);
+  background: var(--bg-subtle);
+  color: var(--text-main);
+  font-size: 13.5px;
+  font-weight: 600;
+}
+
+.roi-results-panel {
+  background: var(--bg-subtle);
+  border: 1px solid var(--bg-border);
+  border-radius: var(--radius-md);
+  padding: 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.roi-metric-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 14px;
+}
+
+.roi-kpi {
+  background: var(--bg-card);
+  border: 1px solid var(--bg-border);
+  border-radius: var(--radius-md);
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.roi-kpi span {
+  font-size: 11.5px;
+  color: var(--text-muted);
+  font-weight: 600;
+}
+
+.roi-kpi strong {
+  font-size: 24px;
+  font-weight: 800;
+  color: var(--text-main);
+  font-family: 'JetBrains Mono', monospace;
+}
+
+.roi-recommendation-box {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 14px;
+  padding: 14px 16px;
+  border-radius: var(--radius-md);
+  background: var(--brand-light);
+  border: 1px solid var(--brand-border);
+  flex-wrap: wrap;
+}
+
+.roi-rec-label {
+  display: block;
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  color: var(--text-muted);
+  font-weight: 700;
+}
+
+.roi-rec-tier {
+  font-size: 17px;
+  font-weight: 800;
+  color: var(--brand-primary);
+}
+
+.roi-footnote {
+  font-size: 11.5px;
+  color: var(--text-muted);
+  margin: 0;
+  line-height: 1.45;
+}
+
+@media (max-width: 900px) {
+  .roi-calculator-card,
+  .roi-metric-row {
+    grid-template-columns: 1fr;
+  }
+}
+
 .faq-accordion-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
