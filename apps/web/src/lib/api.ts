@@ -83,6 +83,39 @@ export async function apiRequest<T = any>(path: string, token?: string, options?
   return body as T;
 }
 
+export async function downloadDocumentRequest(
+  documentId: string,
+  token: string,
+  fallbackTitle: string
+): Promise<{ filename: string; content: string }> {
+  if (token?.startsWith('sandbox_') || isExplicitSandboxActive()) {
+    return handleSandboxApi(`/documents/${documentId}/download`, token, { method: 'GET' }) as {
+      filename: string;
+      content: string;
+    };
+  }
+
+  const response = await fetch(`${API_BASE}/documents/${documentId}/download`, {
+    method: 'GET',
+    headers: token ? { Authorization: `Bearer ${token}` } : {}
+  });
+  if (!response.ok) {
+    const errBody = await response.json().catch(() => ({ error: `Download failed (${response.status}).` }));
+    notifyIfUnauthorized(response.status, token, errBody.error);
+    const err = new Error(errBody.error || `Download failed (${response.status}).`) as Error & { status?: number };
+    err.status = response.status;
+    throw err;
+  }
+  const content = await response.text();
+  const disposition = response.headers.get('Content-Disposition') || '';
+  const match = disposition.match(/filename="([^"]+)"/i);
+  const safeStem = fallbackTitle.replace(/\.[^.]+$/, '').replace(/[^A-Za-z0-9._-]+/g, '-').slice(0, 80) || 'document';
+  return {
+    filename: match?.[1] || `${safeStem}-sanitized.txt`,
+    content
+  };
+}
+
 export async function uploadDocumentRequest(
   token: string,
   file: File,

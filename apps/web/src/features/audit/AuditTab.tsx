@@ -19,12 +19,15 @@ interface AuditTabProps {
 
 const KNOWN_AUDIT_ACTIONS = [
   'auth.login',
+  'auth.password_changed',
   'rag.query',
   'rag.feedback',
   'rag.benchmark_executed',
   'security.guardrail_blocked',
   'security.dlp_upload_blocked',
   'document.ingested',
+  'document.updated',
+  'document.downloaded',
   'document.deleted',
   'document.summarized',
   'documents.compared',

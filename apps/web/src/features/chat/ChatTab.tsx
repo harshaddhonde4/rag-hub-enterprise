@@ -1,4 +1,4 @@
-import React, { type FormEvent } from 'react';
+import React, { useEffect, useRef, useState, type FormEvent } from 'react';
 import {
   AlertTriangle,
   BookOpen,
@@ -20,6 +20,7 @@ import {
   Users,
   Zap
 } from 'lucide-react';
+import { MarkdownBlocks } from '../../components/ui/MarkdownBlocks';
 import { formatBytes } from '../../lib/export';
 import { canUserPerform } from '../../lib/rbac';
 import type {
@@ -80,6 +81,30 @@ export function ChatTab({
   onOpenQuickTool
 }: ChatTabProps) {
   const canQuery = canUserPerform(role, 'rag:query');
+  const [highlightedCitation, setHighlightedCitation] = useState<{ msgId: string; index: number } | null>(null);
+  const highlightTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (highlightTimerRef.current !== null) {
+        window.clearTimeout(highlightTimerRef.current);
+      }
+    };
+  }, []);
+
+  const handleCitationJump = (msgId: string, citationNumber: number) => {
+    setHighlightedCitation({ msgId, index: citationNumber });
+    const targetEl = document.getElementById(`citation-${msgId}-${citationNumber}`);
+    if (targetEl && typeof targetEl.scrollIntoView === 'function') {
+      targetEl.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+    if (highlightTimerRef.current !== null) {
+      window.clearTimeout(highlightTimerRef.current);
+    }
+    highlightTimerRef.current = window.setTimeout(() => {
+      setHighlightedCitation(null);
+    }, 2400);
+  };
 
   return (
     <div className="chat-layout-wrapper">
@@ -285,7 +310,17 @@ export function ChatTab({
                       </div>
                     )}
 
-                    <div className="chat-text">{msg.text}</div>
+                    <div className="chat-text">
+                      {msg.sender === 'assistant' ? (
+                        <MarkdownBlocks
+                          content={msg.text}
+                          citationCount={msg.citations?.length || 0}
+                          onCitationClick={num => handleCitationJump(msg.id, num)}
+                        />
+                      ) : (
+                        msg.text
+                      )}
+                    </div>
 
                     {msg.verification && msg.verification.verifiedFacts.length > 0 && (
                       <div className="verification-facts-row">
@@ -306,7 +341,13 @@ export function ChatTab({
                         </span>
                         <div className="citations-grid">
                           {msg.citations.map((c, idx) => (
-                            <div key={idx} className="citation-card">
+                            <div
+                              key={idx}
+                              id={`citation-${msg.id}-${idx + 1}`}
+                              className={`citation-card${
+                                highlightedCitation?.msgId === msg.id && highlightedCitation.index === idx + 1 ? ' highlighted' : ''
+                              }`}
+                            >
                               <div className="citation-card-header">
                                 <span className="citation-num">[{idx + 1}]</span>
                                 <strong className="citation-title" title={c.title}>

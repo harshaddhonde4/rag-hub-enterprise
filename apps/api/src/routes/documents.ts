@@ -388,6 +388,81 @@ documentsRouter.post(
   }
 );
 
+documentsRouter.patch(
+  '/documents/:documentId',
+  authenticate,
+  requireCapability('documents:write', 'documents:write'),
+  async (req, res, next) => {
+    try {
+      const documentId = z.string().uuid().parse(req.params.documentId);
+      const body = z
+        .object({
+          classification: z.enum(['public', 'internal', 'confidential', 'restricted'])
+        })
+        .parse(req.body);
+
+      const updated = await inTenantTransaction(req.session!, async client => {
+        const doc = await client.query<{ id: string; title: string; department_id: string; classification: string }>(
+          'SELECT id, title, department_id, classification FROM documents WHERE id = $1 AND tenant_id = $2',
+          [documentId, req.session!.tenantId]
+        );
+        if (!doc.rowCount) throw Object.assign(new Error('Document not found.'), { status: 404 });
+        if (!hasDepartmentAccess(req.session!, doc.rows[0].department_id)) {
+          throw Object.assign(new Error('Department boundary denied'), { status: 403 });
+        }
+        const previousClassification = doc.rows[0].classification;
+        const result = await client.query<{ id: string; title: string; classification: string; updatedAt: string }>(
+          `UPDATE documents
+           SET classification = $1, updated_at = now()
+           WHERE id = $2 AND tenant_id = $3
+           RETURNING id, title, classification, updated_at AS "updatedAt"`,
+          [body.classification, documentId, req.session!.tenantId]
+        );
+        await audit(client, req.session!, 'document.updated', 'document', documentId, {
+          title: doc.rows[0].title,
+          previousClassification,
+          classification: body.classification
+        });
+        return result.rows[0];
+      });
+
+      res.json({ ...updated, message: `Classification updated to ${updated.classification.toUpperCase()}.` });
+    } catch (error) {
+      next(error);
+    }
+  }
+);
+
+documentsRouter.get(
+  '/documents/:documentId/download',
+  authenticate,
+  requireCapability('documents:read', 'documents:read'),
+  async (req, res, next) => {
+    try {
+      const documentId = z.string().uuid().parse(req.params.documentId);
+      const doc = await inTenantTransaction(req.session!, async client => {
+        const loaded = await getAuthorizedDocumentWithText(client, req.session!, documentId);
+        await audit(client, req.session!, 'document.downloaded', 'document', documentId, {
+          title: loaded.title,
+          chunks: loaded.chunkCount
+        });
+        return loaded;
+      });
+      const safeStem = sanitizeFilename(doc.title)
+        .replace(/\.[^.]+$/, '')
+        .replace(/[^A-Za-z0-9._-]+/g, '-')
+        .slice(0, 80) || 'document';
+      const filename = `${safeStem}-sanitized.txt`;
+      res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+      res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.send(doc.text);
+    } catch (error) {
+      next(error);
+    }
+  }
+);
+
 documentsRouter.delete(
   '/documents/:documentId',
   authenticate,

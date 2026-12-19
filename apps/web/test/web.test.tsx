@@ -10,6 +10,9 @@ import { handleSandboxApi } from '../src/sandbox-store';
 import { AnalyticsTab } from '../src/features/analytics/AnalyticsTab';
 import { AuditTab } from '../src/features/audit/AuditTab';
 import { AuthView } from '../src/features/auth/AuthView';
+import { AccountModal } from '../src/components/AccountModal';
+import { CommandPalette } from '../src/components/CommandPalette';
+import { MarkdownBlocks } from '../src/components/ui/MarkdownBlocks';
 import { ChatTab } from '../src/features/chat/ChatTab';
 import { DeveloperTab } from '../src/features/developers/DeveloperTab';
 import { DocumentsTab } from '../src/features/documents/DocumentsTab';
@@ -787,5 +790,151 @@ describe('Enterprise Differentiators: DLP Governance, Groundedness, PoC Benchmar
     });
     assert.equal(exactQuoteRes.agent.id, 'legal');
     assert.equal(exactQuoteRes.routing.resolvedMode, 'keyword');
+  });
+
+  it('should safely render rich Markdown, clickable citations, AccountModal, CommandPalette, and document lifecycle controls', () => {
+    const mdHtml = renderToStaticMarkup(
+      React.createElement(MarkdownBlocks, {
+        content: '### Policy\n\nUse **zero-trust** `RLS` rules *strictly* [1].\n\n- [x] Verified\n- [ ] Pending\n\n1. First step\n\n<script>alert(1)</script>',
+        citationCount: 1,
+        onCitationClick: () => {}
+      })
+    );
+    assert.match(mdHtml, /<strong>zero-trust<\/strong>/);
+    assert.match(mdHtml, /<code class="inline-md-code">RLS<\/code>/);
+    assert.match(mdHtml, /<em>strictly<\/em>/);
+    assert.match(mdHtml, /class="citation-jump-chip"/);
+    assert.match(mdHtml, /brief-ordered-list/);
+    assert.match(mdHtml, /brief-checklist-item/);
+    assert.doesNotMatch(mdHtml, /<script>/);
+    assert.match(mdHtml, /&lt;script&gt;alert\(1\)&lt;\/script&gt;/);
+
+    const accountHtml = renderToStaticMarkup(
+      React.createElement(AccountModal, {
+        open: true,
+        onClose: () => {},
+        user: {
+          userId: 'u1',
+          tenantId: 't1',
+          email: 'ops@acme.demo',
+          displayName: 'David Chen',
+          role: 'member',
+          departments: ['d1'],
+          companyName: 'Acme Corp'
+        },
+        departments: [{ id: 'd1', name: 'Operations' }],
+        isPlatformAdmin: false,
+        onChangePassword: async () => 'Updated',
+        onExportPersonalData: async () => {}
+      })
+    );
+    assert.match(accountHtml, /Account &amp; Security Settings/);
+    assert.match(accountHtml, /Change Password/);
+    assert.match(accountHtml, /Export My Data \(JSON\)/);
+
+    const paletteHtml = renderToStaticMarkup(
+      React.createElement(CommandPalette, {
+        open: true,
+        onClose: () => {},
+        items: [
+          {
+            id: 'nav-chat',
+            group: 'Navigation',
+            label: 'Knowledge Copilot',
+            meta: 'Open',
+            icon: React.createElement('span', null, '*'),
+            onSelect: () => {}
+          }
+        ]
+      })
+    );
+    assert.match(paletteHtml, /role="dialog"/);
+    assert.match(paletteHtml, /role="listbox"/);
+    assert.match(paletteHtml, /Knowledge Copilot/);
+
+    const docSample = {
+      id: 'doc-life-1',
+      title: 'Runbook.md',
+      summary: 'Operations runbook',
+      mimeType: 'text/markdown',
+      departmentId: 'd1',
+      classification: 'internal' as const,
+      status: 'ready' as const,
+      byteSize: 2048,
+      updatedAt: '2026-10-01T00:00:00Z'
+    };
+    const docsAdminHtml = renderToStaticMarkup(
+      React.createElement(DocumentsTab, {
+        role: 'department_admin',
+        isCompanyAdmin: false,
+        departments: [{ id: 'd1', name: 'Operations' }],
+        uploadDepartments: [{ id: 'd1', name: 'Operations' }],
+        uploadDeptId: 'd1',
+        setUploadDeptId: () => {},
+        uploadClassification: 'internal',
+        setUploadClassification: () => {},
+        uploadFile: null,
+        setUploadFile: () => {},
+        isUploading: false,
+        onUpload: () => {},
+        documents: [docSample],
+        filteredDocs: [docSample],
+        docSearch: '',
+        setDocSearch: () => {},
+        docClassificationFilter: 'all',
+        setDocClassificationFilter: () => {},
+        onOpenBriefing: () => {},
+        onGenerateSummary: () => {},
+        onOpenToolForDoc: () => {},
+        onAskDocInChat: () => {},
+        onInspectReferences: () => {},
+        onDeleteDocument: () => {},
+        onUpdateClassification: () => {},
+        onDownloadDocument: () => {}
+      })
+    );
+    assert.match(docsAdminHtml, /classification-select internal/);
+    assert.match(docsAdminHtml, /Download Runbook\.md/);
+
+    // Sandbox parity checks for new endpoints
+    const exportSandbox = handleSandboxApi('/me/export', 'sandbox_ops') as { profile: { email: string }; regulation: string };
+    assert.equal(exportSandbox.profile.email, 'ops@acme.demo');
+    assert.match(exportSandbox.regulation, /GDPR/);
+
+    assert.throws(
+      () =>
+        handleSandboxApi('/auth/change-password', 'sandbox_ops', {
+          method: 'POST',
+          body: JSON.stringify({ currentPassword: 'wrong-password', newPassword: 'new-password-1' })
+        }),
+      /incorrect/i
+    );
+    const pwdSandbox = handleSandboxApi('/auth/change-password', 'sandbox_ops', {
+      method: 'POST',
+      body: JSON.stringify({ currentPassword: 'demo-password', newPassword: 'new-password-1' })
+    }) as { success: boolean };
+    assert.equal(pwdSandbox.success, true);
+
+    const sandboxDocs = handleSandboxApi('/documents', 'sandbox_admin') as Array<{ id: string; classification: string }>;
+    const sampleDocId = sandboxDocs[0].id;
+    const originalSandboxCls = sandboxDocs[0].classification;
+
+    const downloadSandbox = handleSandboxApi(`/documents/${sampleDocId}/download`, 'sandbox_admin') as {
+      filename: string;
+      content: string;
+    };
+    assert.match(downloadSandbox.filename, /-sanitized\.txt$/);
+    assert.ok(downloadSandbox.content.length > 0);
+
+    const patchedSandbox = handleSandboxApi(`/documents/${sampleDocId}`, 'sandbox_admin', {
+      method: 'PATCH',
+      body: JSON.stringify({ classification: 'confidential' })
+    }) as { classification: string };
+    assert.equal(patchedSandbox.classification, 'confidential');
+    // Restore original sandbox document classification
+    handleSandboxApi(`/documents/${sampleDocId}`, 'sandbox_admin', {
+      method: 'PATCH',
+      body: JSON.stringify({ classification: originalSandboxCls })
+    });
   });
 });

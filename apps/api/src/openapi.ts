@@ -139,10 +139,22 @@ export function buildOpenApiSpec(serverUrl = '/api') {
           responses: { '200': { description: 'Platform JWT issued' }, '401': { description: 'Invalid credentials' } }
         }
       },
+      '/auth/change-password': {
+        post: {
+          summary: 'Change authenticated user password (verifies current password)',
+          responses: { '200': { description: 'Password updated' }, '400': { description: 'Validation error' }, '401': { description: 'Current password incorrect' } }
+        }
+      },
       '/me': {
         get: {
           summary: 'Get authenticated caller profile and live department scopes',
           responses: { '200': { description: 'Live user profile' }, '401': { description: 'Unauthorized' } }
+        }
+      },
+      '/me/export': {
+        get: {
+          summary: 'GDPR Art. 15/20 personal data portability export (JSON)',
+          responses: { '200': { description: 'Personal profile, department memberships, and personal audit activity' } }
         }
       },
       '/departments': {
@@ -179,10 +191,22 @@ export function buildOpenApiSpec(serverUrl = '/api') {
         }
       },
       '/documents/{documentId}': {
+        patch: {
+          summary: 'Update document classification level (documents:write)',
+          parameters: [{ name: 'documentId', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } }],
+          responses: { '200': { description: 'Classification updated' }, '403': { description: 'Forbidden' }, '404': { description: 'Not found' } }
+        },
         delete: {
           summary: 'Delete document and cascade vector chunks',
           parameters: [{ name: 'documentId', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } }],
           responses: { '200': { description: 'Deleted' }, '403': { description: 'Forbidden' }, '404': { description: 'Not found' } }
+        }
+      },
+      '/documents/{documentId}/download': {
+        get: {
+          summary: 'Download DLP-sanitized assembled document text',
+          parameters: [{ name: 'documentId', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } }],
+          responses: { '200': { description: 'Sanitized plain-text attachment' }, '403': { description: 'Forbidden' }, '404': { description: 'Not found' } }
         }
       },
       '/documents/{documentId}/references': {

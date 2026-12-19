@@ -9,18 +9,23 @@ import {
   Cpu,
   FileText,
   Globe,
+  KeyRound,
   Layers,
   Lock,
   LogOut,
   Menu,
   Moon,
   RefreshCw,
+  Search,
   ShieldCheck,
   Sun,
   Terminal,
+  UserCheck,
   Users,
   X
 } from 'lucide-react';
+import { AccountModal } from './components/AccountModal';
+import { CommandPalette, type CommandPaletteItem } from './components/CommandPalette';
 import { ConfirmDialog } from './components/ui/ConfirmDialog';
 import { AuthView } from './features/auth/AuthView';
 import { AnalyticsTab } from './features/analytics/AnalyticsTab';
@@ -36,7 +41,14 @@ import { DocumentsTab } from './features/documents/DocumentsTab';
 import { ReferencesModal } from './features/documents/ReferencesModal';
 import { ObservabilityTab } from './features/observability/ObservabilityTab';
 import { PlatformTab } from './features/platform/PlatformTab';
-import { API_BASE, apiRequest, disableExplicitSandbox, isExplicitSandboxActive, uploadDocumentRequest } from './lib/api';
+import {
+  API_BASE,
+  apiRequest,
+  disableExplicitSandbox,
+  downloadDocumentRequest,
+  isExplicitSandboxActive,
+  uploadDocumentRequest
+} from './lib/api';
 import {
   buildAnswerMarkdown,
   buildAuditCsv,
@@ -114,6 +126,8 @@ export function App() {
   );
 
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [accountModalOpen, setAccountModalOpen] = useState(false);
+  const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
 
   // Domain State
   const [departments, setDepartments] = useState<Department[]>([]);
@@ -290,7 +304,23 @@ export function App() {
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
     localStorage.setItem('raghub-theme', theme);
+    const metaTheme = document.querySelector('meta[name="theme-color"]');
+    if (metaTheme) {
+      metaTheme.setAttribute('content', theme === 'dark' ? '#0a0f14' : '#ffffff');
+    }
   }, [theme]);
+
+  useEffect(() => {
+    if (viewMode !== 'workspace' || !token) return;
+    const onGlobalKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setCommandPaletteOpen(open => !open);
+      }
+    };
+    window.addEventListener('keydown', onGlobalKeyDown);
+    return () => window.removeEventListener('keydown', onGlobalKeyDown);
+  }, [viewMode, token]);
 
   useEffect(() => {
     const handleUrlChange = () => {
@@ -400,6 +430,8 @@ export function App() {
     setAgentMode('auto');
     setPlaygroundMode('auto');
     setQuickToolsOpen(false);
+    setAccountModalOpen(false);
+    setCommandPaletteOpen(false);
     setSelectedToolDocId('');
     setSelectedToolDocId2('');
     setAdHocText('');
@@ -741,6 +773,55 @@ export function App() {
         }
       },
       'Delete Document'
+    );
+  }
+
+  async function handleUpdateDocumentClassification(
+    docId: string,
+    classification: 'public' | 'internal' | 'confidential' | 'restricted'
+  ) {
+    try {
+      const res = await apiRequest<{ classification: 'public' | 'internal' | 'confidential' | 'restricted'; updatedAt: string; message?: string }>(
+        `/documents/${docId}`,
+        token,
+        {
+          method: 'PATCH',
+          body: JSON.stringify({ classification })
+        }
+      );
+      setDocuments(prev =>
+        prev.map(d => (d.id === docId ? { ...d, classification: res.classification, updatedAt: res.updatedAt } : d))
+      );
+      setNotice({ type: 'success', message: res.message || `Classification updated to ${classification.toUpperCase()}.` });
+    } catch (err) {
+      setNotice({ type: 'error', message: (err as Error).message });
+    }
+  }
+
+  async function handleDownloadDocument(doc: DocumentItem) {
+    try {
+      const { filename, content } = await downloadDocumentRequest(doc.id, token, doc.title);
+      triggerFileDownload(filename, content, 'text/plain;charset=utf-8');
+      setNotice({ type: 'success', message: `Downloaded sanitized copy: ${filename}` });
+    } catch (err) {
+      setNotice({ type: 'error', message: (err as Error).message });
+    }
+  }
+
+  async function handleChangePassword(currentPassword: string, newPassword: string): Promise<string> {
+    const res = await apiRequest<{ message?: string }>('/auth/change-password', token, {
+      method: 'POST',
+      body: JSON.stringify({ currentPassword, newPassword })
+    });
+    return res.message || 'Password updated successfully.';
+  }
+
+  async function handleExportPersonalData(): Promise<void> {
+    const data = await apiRequest<Record<string, unknown>>('/me/export', token);
+    triggerFileDownload(
+      `gdpr-personal-data-${toSlug(me?.email || 'user')}-${Date.now()}.json`,
+      JSON.stringify(data, null, 2),
+      'application/json'
     );
   }
 
@@ -1142,6 +1223,122 @@ export function App() {
 
   const toggleTheme = () => setTheme(curr => (curr === 'dark' ? 'light' : 'dark'));
 
+  const commandItems = useMemo<CommandPaletteItem[]>(() => {
+    const list: CommandPaletteItem[] = [];
+    const navEntries: Array<{ tab: WorkspaceTabKey; label: string; icon: React.ReactNode; keywords: string }> = [
+      { tab: 'chat', label: 'Knowledge Copilot', icon: <Bot size={15} />, keywords: 'rag chat query agent' },
+      { tab: 'documents', label: 'Document Library', icon: <FileText size={15} />, keywords: 'upload dlp files chunks' },
+      { tab: 'departments', label: 'Departments & RLS Probe', icon: <Building2 size={15} />, keywords: 'boundary isolation tenant' },
+      { tab: 'analytics', label: 'Analytics & PoC Benchmark', icon: <BarChart3 size={15} />, keywords: 'evaluate scorecard metrics' },
+      { tab: 'approvals', label: 'Team & RBAC Access', icon: <Users size={15} />, keywords: 'roles permissions users' },
+      { tab: 'audit', label: 'Immutable Audit Trail', icon: <ShieldCheck size={15} />, keywords: 'hash chain merkle compliance' },
+      { tab: 'developers', label: 'Developer Center & API', icon: <Terminal size={15} />, keywords: 'keys webhooks openapi' },
+      { tab: 'observability', label: 'SRE Observability', icon: <Activity size={15} />, keywords: 'health telemetry diagnostics' },
+      { tab: 'platform', label: 'Central Platform Console', icon: <Layers size={15} />, keywords: 'tenants inquiries companies' }
+    ];
+    navEntries.forEach(entry => {
+      if (me && isTabAllowed(entry.tab, me.role, isPlatformAdmin)) {
+        list.push({
+          id: `nav-${entry.tab}`,
+          group: 'Navigation',
+          label: entry.label,
+          meta: activeTab === entry.tab ? 'Current' : 'Open',
+          icon: entry.icon,
+          keywords: entry.keywords,
+          onSelect: () => switchTab(entry.tab)
+        });
+      }
+    });
+
+    if (!isPlatformAdmin) {
+      departments.forEach(dept => {
+        list.push({
+          id: `dept-${dept.id}`,
+          group: 'Departments',
+          label: `Switch to ${dept.name}`,
+          meta: dept.id === selectedDeptId ? 'Active' : 'Scope',
+          icon: <Layers size={15} />,
+          keywords: 'department switch boundary',
+          onSelect: () => setSelectedDeptId(dept.id)
+        });
+      });
+    }
+
+    list.push({
+      id: 'act-theme',
+      group: 'Quick Actions',
+      label: theme === 'dark' ? 'Switch to Light Mode' : 'Switch to Dark Mode',
+      meta: 'Theme',
+      icon: theme === 'dark' ? <Sun size={15} /> : <Moon size={15} />,
+      keywords: 'color appearance dark light',
+      onSelect: toggleTheme
+    });
+    list.push({
+      id: 'act-account',
+      group: 'Quick Actions',
+      label: 'Account Security & GDPR Export',
+      meta: 'Profile',
+      icon: <KeyRound size={15} />,
+      keywords: 'password privacy export gdpr',
+      onSelect: () => setAccountModalOpen(true)
+    });
+    list.push({
+      id: 'act-refresh',
+      group: 'Quick Actions',
+      label: 'Sync Workspace Data',
+      meta: 'Refresh',
+      icon: <RefreshCw size={15} />,
+      keywords: 'reload sync database',
+      onSelect: () => void refreshData()
+    });
+    if (me && (isCompanyAdmin || me.role === 'auditor')) {
+      list.push({
+        id: 'act-audit-verify',
+        group: 'Quick Actions',
+        label: 'Verify Audit SHA-256 Hash Chain',
+        meta: 'Compliance',
+        icon: <ShieldCheck size={15} />,
+        keywords: 'merkle tamper verify integrity',
+        onSelect: () => {
+          switchTab('audit');
+          void handleVerifyAuditChain();
+        }
+      });
+    }
+    if (me && !isPlatformAdmin && me.role !== 'auditor') {
+      list.push({
+        id: 'act-benchmark',
+        group: 'Quick Actions',
+        label: 'Run PoC Accuracy & Trust Benchmark',
+        meta: 'Eval',
+        icon: <BarChart3 size={15} />,
+        keywords: 'benchmark accuracy groundedness evaluate',
+        onSelect: () => {
+          switchTab('analytics');
+          void handleRunBenchmark();
+        }
+      });
+    }
+    list.push({
+      id: 'act-public',
+      group: 'Session',
+      label: 'Open Public Website & Docs',
+      icon: <Globe size={15} />,
+      keywords: 'marketing docs pricing security',
+      onSelect: () => handleSetPublicPage('platform')
+    });
+    list.push({
+      id: 'act-signout',
+      group: 'Session',
+      label: 'Sign Out to Login Page',
+      icon: <LogOut size={15} />,
+      keywords: 'logout exit session',
+      onSelect: () => signOut()
+    });
+    return list;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [me, isPlatformAdmin, isCompanyAdmin, activeTab, departments, selectedDeptId, theme]);
+
   if (viewMode === 'public' || (!token && publicPage !== 'auth')) {
     return (
       <div id="main-content" className="public-page-wrapper">
@@ -1406,23 +1603,40 @@ export function App() {
         </div>
 
         <div className="sidebar-profile">
-          <div className="user-avatar">{me?.email?.slice(0, 2).toUpperCase()}</div>
-          <div className="user-info">
-            <span className="user-email" title={me?.email}>
-              {me?.displayName ? `${me.displayName} (${me.email})` : me?.email}
-            </span>
-            <span className="user-role">
-              {isPlatformAdmin
-                ? 'Platform Central Admin'
-                : isCompanyAdmin
-                ? 'Company Administrator'
-                : me?.role === 'department_admin'
-                ? `Dept Admin · ${currentDept?.name || 'Assigned'}`
-                : me?.role === 'auditor'
-                ? 'Compliance Auditor'
-                : `Member · ${currentDept?.name || 'Isolated'}`}
-            </span>
-          </div>
+          <button
+            type="button"
+            className="sidebar-profile-trigger"
+            onClick={() => setAccountModalOpen(true)}
+            title="Account Security, Change Password & GDPR Export"
+            aria-label="Open Account and Security Settings"
+          >
+            <div className="user-avatar">{me?.email?.slice(0, 2).toUpperCase()}</div>
+            <div className="user-info">
+              <span className="user-email" title={me?.email}>
+                {me?.displayName ? `${me.displayName} (${me.email})` : me?.email}
+              </span>
+              <span className="user-role">
+                {isPlatformAdmin
+                  ? 'Platform Central Admin'
+                  : isCompanyAdmin
+                  ? 'Company Administrator'
+                  : me?.role === 'department_admin'
+                  ? `Dept Admin · ${currentDept?.name || 'Assigned'}`
+                  : me?.role === 'auditor'
+                  ? 'Compliance Auditor'
+                  : `Member · ${currentDept?.name || 'Isolated'}`}
+              </span>
+            </div>
+          </button>
+          <button
+            type="button"
+            className="btn-icon"
+            onClick={() => setAccountModalOpen(true)}
+            title="Account & Security"
+            aria-label="Account and Security"
+          >
+            <UserCheck size={15} />
+          </button>
           <button
             type="button"
             className="btn-icon"
@@ -1487,6 +1701,18 @@ export function App() {
                 </select>
               </div>
             )}
+
+            <button
+              type="button"
+              className="btn-cmd-trigger"
+              onClick={() => setCommandPaletteOpen(true)}
+              title="Open Quick Command Palette (Cmd/Ctrl+K)"
+              aria-label="Open Quick Command Palette"
+            >
+              <Search size={14} />
+              <span className="cmd-label-text">Quick Jump</span>
+              <span className="cmd-kbd-hint">⌘K</span>
+            </button>
 
             <button type="button" className="btn-outline" onClick={toggleTheme} title={theme === 'dark' ? 'Switch to Light Mode' : 'Switch to Dark Mode'}>
               {theme === 'dark' ? <Sun size={15} /> : <Moon size={15} />}
@@ -1646,6 +1872,8 @@ export function App() {
                 }}
                 onInspectReferences={handleInspectReferences}
                 onDeleteDocument={handleDeleteDocument}
+                onUpdateClassification={handleUpdateDocumentClassification}
+                onDownloadDocument={handleDownloadDocument}
               />
             )}
 
@@ -1880,6 +2108,8 @@ export function App() {
         onRunCompare={handleRunCompare}
         onAskInChat={prompt => {
           setQuickToolsOpen(false);
+    setAccountModalOpen(false);
+    setCommandPaletteOpen(false);
           switchTab('chat');
           setQuestion(prompt);
         }}
@@ -1904,6 +2134,22 @@ export function App() {
         confirmLabel={confirmState.confirmLabel}
         onConfirm={confirmState.onConfirm}
         onCancel={() => setConfirmState(s => ({ ...s, open: false }))}
+      />
+
+      <AccountModal
+        open={accountModalOpen}
+        onClose={() => setAccountModalOpen(false)}
+        user={me}
+        departments={departments}
+        isPlatformAdmin={isPlatformAdmin}
+        onChangePassword={handleChangePassword}
+        onExportPersonalData={handleExportPersonalData}
+      />
+
+      <CommandPalette
+        open={commandPaletteOpen}
+        onClose={() => setCommandPaletteOpen(false)}
+        items={commandItems}
       />
     </div>
   );

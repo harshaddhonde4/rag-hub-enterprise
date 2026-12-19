@@ -734,4 +734,138 @@ describe('PostgreSQL Kernel RLS, HTTP Auth/RBAC, & Audit Chain Integration', () 
     assert.ok(Array.isArray(analyticsBody.agentBreakdown));
     assert.ok(analyticsBody.agentBreakdown.length >= 1);
   });
+
+  it('should support self-service password change, GDPR personal export, document reclassification, and sanitized download', async () => {
+    clearRateLimitStore();
+    const adminLogin = await login('admin@acme.demo');
+    assert.equal(adminLogin.status, 200);
+    const opsLogin = await login('ops@acme.demo');
+    assert.equal(opsLogin.status, 200);
+
+    // 1. GDPR Art. 15/20 export for ops user returns only own profile & activity
+    const exportRes = await fetch(`${baseUrl}/me/export`, {
+      headers: { Authorization: `Bearer ${opsLogin.data.token}` }
+    });
+    assert.equal(exportRes.status, 200);
+    assert.match(exportRes.headers.get('content-disposition') || '', /personal-data-export\.json/);
+    const exportBody = (await exportRes.json()) as {
+      regulation: string;
+      profile: { email: string };
+      departments: Array<{ id: string }>;
+      personalAuditActivity: Array<{ action: string }>;
+    };
+    assert.match(exportBody.regulation, /GDPR/);
+    assert.equal(exportBody.profile.email, 'ops@acme.demo');
+    assert.ok(exportBody.departments.some(d => d.id === OPS_DEPT_ID));
+    assert.ok(Array.isArray(exportBody.personalAuditActivity));
+
+    // 2. Password change lifecycle on isolated temporary user (never mutates seeded demo accounts)
+    const tempEmail = `pwd-${crypto.randomUUID().slice(0, 8)}@acme.demo`;
+    const regRes = await fetch(`${baseUrl}/companies/acme/users/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        displayName: 'Password Test User',
+        email: tempEmail,
+        password: 'initial-password-1',
+        departmentId: OPS_DEPT_ID
+      })
+    });
+    assert.equal(regRes.status, 201);
+    const { userId: tempUserId } = (await regRes.json()) as { userId: string };
+
+    try {
+      const approveRes = await fetch(`${baseUrl}/admin/users/${tempUserId}/approve`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${adminLogin.data.token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ role: 'member', departmentIds: [OPS_DEPT_ID] })
+      });
+      assert.equal(approveRes.status, 200);
+
+      const tempLogin = await login(tempEmail, 'initial-password-1');
+      assert.equal(tempLogin.status, 200);
+
+      const wrongPwd = await fetch(`${baseUrl}/auth/change-password`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${tempLogin.data.token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ currentPassword: 'wrong-password', newPassword: 'rotated-password-2' })
+      });
+      assert.equal(wrongPwd.status, 401);
+
+      const samePwd = await fetch(`${baseUrl}/auth/change-password`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${tempLogin.data.token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ currentPassword: 'initial-password-1', newPassword: 'initial-password-1' })
+      });
+      assert.equal(samePwd.status, 400);
+
+      const okPwd = await fetch(`${baseUrl}/auth/change-password`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${tempLogin.data.token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ currentPassword: 'initial-password-1', newPassword: 'rotated-password-2' })
+      });
+      assert.equal(okPwd.status, 200);
+
+      const oldLoginFail = await login(tempEmail, 'initial-password-1');
+      assert.equal(oldLoginFail.status, 401);
+      const newLoginOk = await login(tempEmail, 'rotated-password-2');
+      assert.equal(newLoginOk.status, 200);
+    } finally {
+      await fetch(`${baseUrl}/admin/users/${tempUserId}`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${adminLogin.data.token}` }
+      });
+    }
+
+    // 3. Document reclassification (PATCH) & sanitized download (GET) with RBAC + RLS boundary checks
+    const adminDocsRes = await fetch(`${baseUrl}/documents`, {
+      headers: { Authorization: `Bearer ${adminLogin.data.token}` }
+    });
+    assert.equal(adminDocsRes.status, 200);
+    const docs = (await adminDocsRes.json()) as Array<{ id: string; departmentId: string; classification: string; title: string }>;
+    const financeDoc = docs.find(d => d.departmentId !== OPS_DEPT_ID);
+    const opsDoc = docs.find(d => d.departmentId === OPS_DEPT_ID);
+    assert.ok(opsDoc, 'Expected an Operations document');
+    assert.ok(financeDoc, 'Expected a non-Operations document');
+
+    const memberPatch = await fetch(`${baseUrl}/documents/${opsDoc.id}`, {
+      method: 'PATCH',
+      headers: { Authorization: `Bearer ${opsLogin.data.token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ classification: 'restricted' })
+    });
+    assert.equal(memberPatch.status, 403);
+
+    const originalCls = opsDoc.classification;
+    try {
+      const nextCls = originalCls === 'restricted' ? 'confidential' : 'restricted';
+      const adminPatch = await fetch(`${baseUrl}/documents/${opsDoc.id}`, {
+        method: 'PATCH',
+        headers: { Authorization: `Bearer ${adminLogin.data.token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ classification: nextCls })
+      });
+      assert.equal(adminPatch.status, 200);
+      const patchBody = (await adminPatch.json()) as { classification: string };
+      assert.equal(patchBody.classification, nextCls);
+    } finally {
+      await fetch(`${baseUrl}/documents/${opsDoc.id}`, {
+        method: 'PATCH',
+        headers: { Authorization: `Bearer ${adminLogin.data.token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ classification: originalCls })
+      });
+    }
+
+    const opsDownloadOk = await fetch(`${baseUrl}/documents/${opsDoc.id}/download`, {
+      headers: { Authorization: `Bearer ${opsLogin.data.token}` }
+    });
+    assert.equal(opsDownloadOk.status, 200);
+    assert.match(opsDownloadOk.headers.get('content-type') || '', /text\/plain/);
+    assert.match(opsDownloadOk.headers.get('content-disposition') || '', /attachment; filename=/);
+    const downloadedText = await opsDownloadOk.text();
+    assert.ok(downloadedText.length > 10);
+
+    const crossDeptDownloadDenied = await fetch(`${baseUrl}/documents/${financeDoc.id}/download`, {
+      headers: { Authorization: `Bearer ${opsLogin.data.token}` }
+    });
+    assert.equal(crossDeptDownloadDenied.status, 403);
+  });
 });

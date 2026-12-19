@@ -290,3 +290,136 @@ authRouter.get('/me', authenticate, async (req, res, next) => {
     next(error);
   }
 });
+
+authRouter.post('/auth/change-password', authenticate, rateLimit('change-password', 10, 15 * 60_000), async (req, res, next) => {
+  try {
+    if (req.session!.platformAdmin) {
+      return res.status(400).json({ error: 'Platform administrator password is managed via deployment configuration.' });
+    }
+    const body = z
+      .object({
+        currentPassword: z.string().min(1, 'Current password is required.'),
+        newPassword: z.string().min(8, 'New password must be at least 8 characters.').max(128)
+      })
+      .parse(req.body);
+
+    if (body.currentPassword === body.newPassword) {
+      return res.status(400).json({ error: 'New password must be different from your current password.' });
+    }
+
+    const userRes = await pool.query<{ id: string; password_hash: string | null }>(
+      "SELECT id, password_hash FROM users WHERE id = $1 AND tenant_id = $2 AND approval_status = 'approved'",
+      [req.session!.userId, req.session!.tenantId]
+    );
+    const user = userRes.rows[0];
+    if (!user?.password_hash) {
+      return res.status(400).json({ error: 'Password changes are not available for SSO-only accounts.' });
+    }
+
+    const valid = await bcrypt.compare(body.currentPassword, user.password_hash);
+    if (!valid) {
+      return res.status(401).json({ error: 'Current password is incorrect.' });
+    }
+
+    const nextHash = await bcrypt.hash(body.newPassword, 12);
+    await pool.query('UPDATE users SET password_hash = $1 WHERE id = $2 AND tenant_id = $3', [
+      nextHash,
+      req.session!.userId,
+      req.session!.tenantId
+    ]);
+    await inTenantTransaction(req.session!, client =>
+      audit(client, req.session!, 'auth.password_changed', 'user', req.session!.userId)
+    );
+    res.json({ success: true, message: 'Password updated successfully.' });
+  } catch (error) {
+    next(error);
+  }
+});
+
+authRouter.get('/me/export', authenticate, rateLimit('gdpr-export', 10, 60_000), async (req, res, next) => {
+  try {
+    res.setHeader('Content-Disposition', 'attachment; filename="personal-data-export.json"');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+
+    if (req.session!.platformAdmin) {
+      return res.json({
+        regulation: 'GDPR Art. 15 & Art. 20 (Right of Access & Data Portability)',
+        exportedAt: new Date().toISOString(),
+        profile: {
+          userId: req.session!.userId,
+          email: req.session!.email,
+          displayName: 'Platform Central Admin',
+          role: req.session!.role,
+          platformAdmin: true
+        },
+        organization: { name: 'Platform Central Admin', slug: 'platform' },
+        departments: [],
+        personalAuditActivity: []
+      });
+    }
+
+    const userRes = await pool.query<{
+      id: string;
+      email: string;
+      display_name: string;
+      role: Session['role'];
+      approval_status: string;
+      created_at: string;
+    }>(
+      'SELECT id, email, display_name, role, approval_status, created_at FROM users WHERE id = $1 AND tenant_id = $2',
+      [req.session!.userId, req.session!.tenantId]
+    );
+    const dbUser = userRes.rows[0];
+    if (!dbUser) return res.status(404).json({ error: 'User profile not found.' });
+
+    const [memberships, tenant, auditRows] = await Promise.all([
+      pool.query<{ id: string; name: string }>(
+        `SELECT d.id, d.name
+         FROM department_memberships dm
+         JOIN departments d ON d.id = dm.department_id
+         WHERE dm.user_id = $1 AND d.approval_status = 'approved'
+         ORDER BY d.name`,
+        [req.session!.userId]
+      ),
+      pool.query<{ id: string; name: string; slug: string }>('SELECT id, name, slug FROM tenants WHERE id = $1', [
+        req.session!.tenantId
+      ]),
+      inTenantTransaction(req.session!, async client => {
+        const rows = await client.query<{
+          id: string;
+          action: string;
+          entityType: string;
+          entityId: string | null;
+          metadata: Record<string, unknown>;
+          createdAt: string;
+        }>(
+          `SELECT id::text, action, entity_type AS "entityType", entity_id AS "entityId", metadata, created_at AS "createdAt"
+           FROM audit_events
+           WHERE tenant_id = $1 AND actor_id = $2
+           ORDER BY id DESC
+           LIMIT 200`,
+          [req.session!.tenantId, req.session!.userId]
+        );
+        return rows.rows;
+      })
+    ]);
+
+    res.json({
+      regulation: 'GDPR Art. 15 & Art. 20 (Right of Access & Data Portability)',
+      exportedAt: new Date().toISOString(),
+      profile: {
+        userId: dbUser.id,
+        email: dbUser.email,
+        displayName: dbUser.display_name,
+        role: dbUser.role,
+        approvalStatus: dbUser.approval_status,
+        createdAt: dbUser.created_at
+      },
+      organization: tenant.rows[0] || { id: req.session!.tenantId, name: 'Unknown Company', slug: '' },
+      departments: memberships.rows,
+      personalAuditActivity: auditRows
+    });
+  } catch (error) {
+    next(error);
+  }
+});

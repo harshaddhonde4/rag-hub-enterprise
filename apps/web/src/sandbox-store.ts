@@ -466,8 +466,46 @@ export function handleSandboxApi(path: string, token?: string, options?: Request
     return { departments: SANDBOX_DEPARTMENTS };
   }
 
+  if (basePath === '/auth/change-password' && method === 'POST') {
+    const currentPassword = String(body.currentPassword || '');
+    const newPassword = String(body.newPassword || '');
+    if (!currentPassword || newPassword.length < 8) {
+      throw Object.assign(new Error('Current password and a new password (min 8 chars) are required.'), { status: 400 });
+    }
+    if (currentPassword === newPassword) {
+      throw Object.assign(new Error('New password must be different from your current password.'), { status: 400 });
+    }
+    if (session.platformAdmin) {
+      throw Object.assign(new Error('Platform administrator password is managed via deployment configuration.'), { status: 400 });
+    }
+    if (currentPassword !== 'demo-password') {
+      throw Object.assign(new Error('Current password is incorrect.'), { status: 401 });
+    }
+    return { success: true, message: 'Password updated successfully (sandbox simulation).' };
+  }
+
   if (basePath === '/me' || basePath === '/auth/me') {
     return session;
+  }
+
+  if (basePath === '/me/export' && method === 'GET') {
+    const deptObjects = SANDBOX_DEPARTMENTS.filter(
+      d => session.role === 'tenant_admin' || (session.departments || []).includes(d.id)
+    ).map(d => ({ id: d.id, name: d.name }));
+    return {
+      regulation: 'GDPR Art. 15 & Art. 20 (Right of Access & Data Portability)',
+      exportedAt: new Date().toISOString(),
+      profile: {
+        userId: session.userId,
+        email: session.email,
+        displayName: session.displayName,
+        role: session.role,
+        approvalStatus: 'approved'
+      },
+      organization: { id: session.tenantId, name: session.companyName, slug: 'acme' },
+      departments: deptObjects,
+      personalAuditActivity: SANDBOX_AUDIT_LOGS.slice(0, 10)
+    };
   }
 
   // Department endpoints
@@ -564,6 +602,34 @@ export function handleSandboxApi(path: string, token?: string, options?: Request
 
   if (basePath === '/documents/upload' && method === 'POST') {
     return { success: true, message: 'Document uploaded and indexed successfully into pgvector.' };
+  }
+
+  if (basePath.startsWith('/documents/') && basePath.endsWith('/download') && method === 'GET') {
+    const docId = basePath.replace('/documents/', '').replace('/download', '');
+    const doc = SANDBOX_DOCUMENTS.find(d => d.id === docId) || SANDBOX_DOCUMENTS[0];
+    const safeStem = doc.title.replace(/\.[^.]+$/, '').replace(/[^A-Za-z0-9._-]+/g, '-').slice(0, 80) || 'document';
+    return {
+      filename: `${safeStem}-sanitized.txt`,
+      content: doc.content
+    };
+  }
+
+  if (basePath.startsWith('/documents/') && method === 'PATCH') {
+    const docId = basePath.replace('/documents/', '');
+    const doc = SANDBOX_DOCUMENTS.find(d => d.id === docId);
+    if (!doc) throw Object.assign(new Error('Document not found.'), { status: 404 });
+    const nextCls = body.classification;
+    if (nextCls === 'public' || nextCls === 'internal' || nextCls === 'confidential' || nextCls === 'restricted') {
+      doc.classification = nextCls;
+      doc.updatedAt = new Date().toISOString();
+    }
+    return {
+      id: doc.id,
+      title: doc.title,
+      classification: doc.classification,
+      updatedAt: doc.updatedAt,
+      message: `Classification updated to ${doc.classification.toUpperCase()}.`
+    };
   }
 
   if (basePath.startsWith('/documents/') && method === 'DELETE') {

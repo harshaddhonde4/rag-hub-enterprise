@@ -1,5 +1,5 @@
 import React, { type FormEvent } from 'react';
-import { Bot, CheckCircle2, Eye, FileText, Filter, Lock, Search, ShieldCheck, Sparkles, Trash2, Upload } from 'lucide-react';
+import { Bot, CheckCircle2, Download, Eye, FileText, Filter, Lock, Search, ShieldCheck, Sparkles, Trash2, Upload } from 'lucide-react';
 import { formatBytes } from '../../lib/export';
 import { canUserPerform } from '../../lib/rbac';
 import type { Department, DocumentItem, Role } from '../../types/domain';
@@ -31,6 +31,8 @@ interface DocumentsTabProps {
   onAskDocInChat: (doc: DocumentItem) => void;
   onInspectReferences: (doc: DocumentItem) => void;
   onDeleteDocument: (docId: string, title: string) => void;
+  onUpdateClassification?: (docId: string, classification: 'public' | 'internal' | 'confidential' | 'restricted') => void;
+  onDownloadDocument?: (doc: DocumentItem) => void;
 }
 
 export function DocumentsTab({
@@ -59,7 +61,9 @@ export function DocumentsTab({
   onOpenToolForDoc,
   onAskDocInChat,
   onInspectReferences,
-  onDeleteDocument
+  onDeleteDocument,
+  onUpdateClassification,
+  onDownloadDocument
 }: DocumentsTabProps) {
   const canUpload = canUserPerform(role, 'documents:write');
   const canDelete = canUserPerform(role, 'documents:delete');
@@ -224,7 +228,27 @@ export function DocumentsTab({
                       ) : null}
                     </td>
                     <td>
-                      <span className={`tag-pill ${doc.classification}`}>{doc.classification}</span>
+                      {canUpload && onUpdateClassification ? (
+                        <select
+                          aria-label={`Classification for ${doc.title}`}
+                          value={doc.classification}
+                          onChange={e =>
+                            onUpdateClassification(
+                              doc.id,
+                              e.target.value as 'public' | 'internal' | 'confidential' | 'restricted'
+                            )
+                          }
+                          className={`classification-select ${doc.classification}`}
+                          title="Update document data classification level"
+                        >
+                          <option value="public">Public</option>
+                          <option value="internal">Internal</option>
+                          <option value="confidential">Confidential</option>
+                          <option value="restricted">Restricted</option>
+                        </select>
+                      ) : (
+                        <span className={`tag-pill ${doc.classification}`}>{doc.classification}</span>
+                      )}
                     </td>
                     <td>
                       <div className="doc-status-stack">
@@ -292,6 +316,17 @@ export function DocumentsTab({
                         >
                           <Eye size={15} />
                         </button>
+                        {onDownloadDocument && (
+                          <button
+                            type="button"
+                            className="btn-icon"
+                            onClick={() => onDownloadDocument(doc)}
+                            title="Download DLP-Sanitized Text"
+                            aria-label={`Download ${doc.title}`}
+                          >
+                            <Download size={15} />
+                          </button>
+                        )}
                         {canDelete && (
                           <button
                             type="button"
